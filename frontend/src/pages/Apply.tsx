@@ -3,6 +3,7 @@ import {
   apply, feeState, loadApplication, payFee, summary,
   type Application, type Credentials, type NewApplication,
 } from "../applications";
+import { postName, usePosts } from "../posts";
 import { ApplicationForm, Details } from "./ApplicationForm";
 
 const STORAGE = "parikshahub.application";
@@ -19,6 +20,11 @@ export function Apply() {
   const [application, setApplication] = useState<Application | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { posts } = usePosts();
+  const nameOfPost = (code: string) => {
+    const post = posts.find((p) => p.code === code);
+    return post ? postName(post) : code;
+  };
 
   const refresh = useCallback(async () => {
     if (who) setApplication(await loadApplication(who));
@@ -103,7 +109,7 @@ export function Apply() {
             </div>
           )}
           <h3>Your details</h3>
-          <Details rows={summary(application)} />
+          <Details rows={summary(application, nameOfPost)} />
           <button className="secondary" onClick={startAgain}>Start another application</button>
         </section>
       )}

@@ -9,6 +9,7 @@ export function Home() {
       <section className="hero">
         <h1>One written exam, from application to selection</h1>
         <p>Fees, seat allocation, admit cards, answer sheet scoring and results in one place.</p>
+        <p><Link className="button" to="/posts">See posts and apply</Link></p>
       </section>
 
       <h2>Exam stages</h2>

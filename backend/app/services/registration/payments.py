@@ -121,6 +121,7 @@ async def apply_signal(
                     {
                         "applicant_id": str(applicant.id),
                         "district_preferences": applicant.district_preferences,
+                        "post_preferences": applicant.post_preferences,
                         "needs_wheelchair_access": applicant.needs_wheelchair_access,
                         "needs_scribe": applicant.needs_scribe,
                         "applied_at": applicant.applied_at.isoformat(),

@@ -1,12 +1,13 @@
 import hashlib
 import hmac
 import secrets
+from dataclasses import asdict
 from datetime import date, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.services.registration import payments
@@ -15,6 +16,7 @@ from app.services.registration.models import Applicant, Payment, PaymentSignal, 
 from app.shared.clock import Clock
 from app.shared.districts import DISTRICTS
 from app.shared.models import OutboxEvent
+from app.shared.posts import BY_CODE, MAX_CHOICES, POSTS, qualifies
 from app.shared.signing import HEADER, verify
 
 TOKEN_HEADER = "x-applicant-token"
@@ -38,6 +40,7 @@ class NewApplication(BaseModel):
     needs_wheelchair_access: bool = False
     needs_scribe: bool = False
     district_preferences: list[str] = Field(min_length=3, max_length=3)
+    post_preferences: list[str] = Field(min_length=1, max_length=MAX_CHOICES)
     declaration: Literal[True]
 
     @field_validator("home_district")
@@ -53,6 +56,15 @@ class NewApplication(BaseModel):
         if len(set(value)) != 3 or not set(value) <= set(DISTRICTS):
             raise ValueError("give three different districts")
         return value
+
+    @model_validator(mode="after")
+    def eligible_posts(self):
+        chosen = self.post_preferences
+        if len(set(chosen)) != len(chosen) or not set(chosen) <= BY_CODE.keys():
+            raise ValueError("choose different posts from the list")
+        if not all(qualifies(self.qualification, BY_CODE[code]) for code in chosen):
+            raise ValueError("your qualification is not enough for a chosen post")
+        return self
 
 
 def age_on(born: date, day: date) -> int:
@@ -84,6 +96,11 @@ def build_router(
         if applicant is None or token is None or not hmac.compare_digest(applicant.token_hash, _hash(token)):
             raise HTTPException(404, "application not found")
         return applicant
+
+    @router.get("/posts")
+    async def posts():
+        """Public: what can be applied for."""
+        return [asdict(post) for post in POSTS]
 
     @router.post("/applications", status_code=201)
     async def apply(body: NewApplication):

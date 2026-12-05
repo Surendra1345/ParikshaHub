@@ -29,7 +29,7 @@ describe("application form", () => {
     expect(details.declaration).toBe(false);
     const shown = Object.fromEntries(summary(details));
     expect(shown["Accessibility needs"]).toBe("Scribe");
-    expect(shown["Exam district preferences"]).toBe("1. D1  2. D2  3. D3");
+    expect(shown["Exam district preferences"]).toBe("1. D1\n2. D2\n3. D3");
   });
 
   it("allows only people who are at least 18", () => {

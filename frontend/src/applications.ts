@@ -17,6 +17,7 @@ export interface NewApplication {
   needs_wheelchair_access: boolean;
   needs_scribe: boolean;
   district_preferences: string[];
+  post_preferences: string[];
   declaration: boolean;
 }
 
@@ -61,12 +62,16 @@ export function readForm(form: FormData): NewApplication {
     needs_wheelchair_access: form.has("needs_wheelchair_access"),
     needs_scribe: form.has("needs_scribe"),
     district_preferences: [1, 2, 3].map((i) => text(`preference${i}`)),
+    post_preferences: [1, 2, 3, 4, 5].map((i) => text(`post${i}`)).filter(Boolean),
     declaration: form.has("declaration"),
   };
 }
 
 /** Label and value pairs, used to review an application before and after submitting. */
-export function summary(a: Omit<NewApplication, "declaration">): [string, string][] {
+export function summary(
+  a: Omit<NewApplication, "declaration">,
+  nameOfPost: (code: string) => string = (code) => code,
+): [string, string][] {
   const needs = [a.needs_wheelchair_access && "Wheelchair accessible room", a.needs_scribe && "Scribe"].filter(Boolean);
   return [
     ["Full name", a.name],
@@ -79,7 +84,8 @@ export function summary(a: Omit<NewApplication, "declaration">): [string, string
     ["Home district", a.home_district],
     ["Highest qualification", qualifications[a.qualification] ?? a.qualification],
     ["Accessibility needs", needs.join(", ") || "None"],
-    ["Exam district preferences", a.district_preferences.map((d, i) => `${i + 1}. ${d}`).join("  ")],
+    ["Posts applied for", a.post_preferences.map((code, i) => `${i + 1}. ${nameOfPost(code)}`).join("\n")],
+    ["Exam district preferences", a.district_preferences.map((d, i) => `${i + 1}. ${d}`).join("\n")],
   ];
 }
 

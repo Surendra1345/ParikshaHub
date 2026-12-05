@@ -91,3 +91,9 @@ button.secondary:hover { background: #e8eef8; }
 input, select, textarea { font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--saffron); outline-offset: 1px; }
 button:disabled { opacity: 0.6; cursor: default; }
+.button { display: inline-block; background: var(--blue); color: #fff; border-radius: 4px; padding: 10px 18px; text-decoration: none; }
+.button:hover { background: var(--navy); }
+.filters { margin: 12px 0; }
+.card p { margin: 8px 0; }
+.form select { max-width: 100%; min-width: 0; }
+.details dd { white-space: pre-line; }
