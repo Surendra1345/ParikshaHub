@@ -102,13 +102,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const owner = (who: Credentials) => ({ "x-applicant-token": who.token });
 
-export const apply = (details: NewApplication) =>
-  request<Credentials>("/applications", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(details),
-  });
-
 export const payFee = (who: Credentials) =>
   request<{ order_id: string; status: string }>(`/applications/${who.applicant_id}/payment`, { method: "POST", headers: owner(who) });
 

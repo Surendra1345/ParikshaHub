@@ -1,14 +1,30 @@
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
 
 from app.services.results import publication
 from app.shared.clock import Clock
+from app.shared.lookup import lookup_hash
 from app.shared.staff import require_staff
+
+
+class Find(BaseModel):
+    registration_no: str = Field(max_length=20)
+    date_of_birth: date
 
 
 def build_router(sessions: publication.Sessions, clock: Clock, token: str) -> APIRouter:
     router = APIRouter()
+
+    @router.post("/results/lookup")
+    async def by_registration(body: Find):
+        """For result day: needs neither a sign-in nor the registration service."""
+        found = await publication.find(sessions, clock, lookup_hash(body.registration_no, body.date_of_birth))
+        if found is None:
+            raise HTTPException(404, "no published result matches these details")
+        return found
 
     @router.get("/results/{applicant_id}")
     async def result(applicant_id: UUID, x_applicant_token: str = Header("")):

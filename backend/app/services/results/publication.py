@@ -47,6 +47,7 @@ async def store_rows(session: AsyncSession, event: Event) -> None:
                             "revision": data["revision"],
                             "applicant_id": UUID(row["applicant_id"]),
                             "token_hash": row["token_hash"],
+                            "lookup_hash": row.get("lookup_hash"),
                             "post": row["result"].get("post"),
                             "result": row["result"],
                         }
@@ -63,21 +64,19 @@ def _visible(now: datetime):
     return (Publication.release_at <= now) & (Publication.received == Publication.total)
 
 
-async def lookup(sessions: Sessions, clock: Clock, applicant_id: UUID, token: str) -> dict | None:
-    """None when there is no such candidate or the token is wrong."""
-    now = await clock.now()
-    given = hashlib.sha256(token.encode()).hexdigest()
-    async with sessions() as session:
-        rows = (
-            await session.execute(
-                select(ResultRow, Publication, _visible(now))
-                .join(Publication, Publication.revision == ResultRow.revision)
-                .where(ResultRow.applicant_id == applicant_id)
-                .order_by(ResultRow.revision.desc())
-            )
-        ).all()
-    if not rows or not rows[0][0].token_hash or not hmac.compare_digest(rows[0][0].token_hash, given):
-        return None
+async def _history(session: AsyncSession, now: datetime, applicant_id: UUID) -> list:
+    """A candidate's rows, newest first, each with whether it may be shown yet."""
+    return (
+        await session.execute(
+            select(ResultRow, Publication, _visible(now))
+            .join(Publication, Publication.revision == ResultRow.revision)
+            .where(ResultRow.applicant_id == applicant_id)
+            .order_by(ResultRow.revision.desc())
+        )
+    ).all()
+
+
+def _view(rows: list) -> dict:
     shown = [(row, publication) for row, publication, visible in rows if visible]
     if not shown:
         return {"published": False}
@@ -93,6 +92,30 @@ async def lookup(sessions: Sessions, clock: Clock, applicant_id: UUID, token: st
             for r, _ in shown[1:]
         ],
     }
+
+
+async def lookup(sessions: Sessions, clock: Clock, applicant_id: UUID, token: str) -> dict | None:
+    """None when there is no such candidate or the token is wrong."""
+    now = await clock.now()
+    given = hashlib.sha256(token.encode()).hexdigest()
+    async with sessions() as session:
+        rows = await _history(session, now, applicant_id)
+    if not rows or not rows[0][0].token_hash or not hmac.compare_digest(rows[0][0].token_hash, given):
+        return None
+    return _view(rows)
+
+
+async def find(sessions: Sessions, clock: Clock, lookup_hash: str) -> dict | None:
+    """By registration number and date of birth. Before release it answers as for a stranger."""
+    now = await clock.now()
+    async with sessions() as session:
+        applicant_id = await session.scalar(
+            select(ResultRow.applicant_id).where(ResultRow.lookup_hash == lookup_hash).limit(1)
+        )
+        if applicant_id is None:
+            return None
+        view = _view(await _history(session, now, applicant_id))
+    return view if view["published"] else None
 
 
 async def selections(sessions: Sessions, clock: Clock, department: str) -> dict:

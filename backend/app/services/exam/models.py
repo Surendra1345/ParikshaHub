@@ -62,6 +62,7 @@ class ExamCandidate(ExamBase):
     date_of_birth: Mapped[str]
     post_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     token_hash: Mapped[str]
+    lookup_hash: Mapped[str | None]
 
 
 class AnswerKey(ExamBase):

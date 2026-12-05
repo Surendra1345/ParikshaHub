@@ -91,8 +91,13 @@ services:
 
   registration:
     <<: *service
-    command: ["uvicorn", "app.services.registration.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    command: ["uvicorn", "app.services.registration.main:app", "--host", "0.0.0.0", "--port", "3000",
+      "--workers", "${REGISTRATION_PROCESSES:-2}"]
     environment:
+      DB_POOL_SIZE: "6"
+      DB_MAX_OVERFLOW: "0"
+      # No real SMS in a local run, so the one-time code is shown on the screen.
+      DEMO_OTP_ON_SCREEN: ${DEMO_OTP_ON_SCREEN:-true}
       DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0

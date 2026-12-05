@@ -62,6 +62,7 @@ async def scenario_1(args: argparse.Namespace, report: Report) -> None:
             api,
             "POST",
             "/registration/applications",
+            headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
             json={
                 "name": f"Demo Candidate {rng.randrange(100000)}",
                 "guardian_name": "Demo Guardian",

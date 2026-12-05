@@ -11,4 +11,5 @@ class WebSettings(RegistrationSettings):
     """Only the web service signs candidates in; the payment worker does not hold the secret."""
 
     candidate_key_secret: str
-    demo_otp_on_screen: bool = True
+    demo_otp_on_screen: bool = False  # shows the code to whoever asked for it
+    password_reset_enabled: bool = True

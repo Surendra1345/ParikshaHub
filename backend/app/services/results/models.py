@@ -26,10 +26,12 @@ class ResultRow(ResultsBase):
     __table_args__ = (
         Index("result_row_applicant", "applicant_id"),
         Index("result_row_post", "revision", "post"),
+        Index("result_row_lookup", "lookup_hash"),
     )
 
     revision: Mapped[int] = mapped_column(ForeignKey("publication.revision"), primary_key=True)
     applicant_id: Mapped[UUID] = mapped_column(primary_key=True)
     token_hash: Mapped[str]
+    lookup_hash: Mapped[str | None]
     post: Mapped[str | None]  # copied out of the result so a department's list is indexed
     result: Mapped[dict] = mapped_column(JSONB)

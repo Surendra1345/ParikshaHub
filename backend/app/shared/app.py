@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -39,7 +40,15 @@ def create_app(
         if on_stop:
             await on_stop()
 
-    app = FastAPI(title=f"ParikshaHub {name}", lifespan=lifespan)
+    # The description of every endpoint is in docs/openapi.yaml; a running service shows it only if asked.
+    shown = os.environ.get("API_DOCS") == "true"
+    app = FastAPI(
+        title=f"ParikshaHub {name}",
+        lifespan=lifespan,
+        docs_url="/docs" if shown else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if shown else None,
+    )
 
     configure_logging()
 

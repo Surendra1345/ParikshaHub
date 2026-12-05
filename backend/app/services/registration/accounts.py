@@ -5,6 +5,7 @@ The access key other services check is derived from a server secret and the appl
 signing in can hand it out again although only its hash is stored.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -82,7 +83,9 @@ async def use_code(session: AsyncSession, now, mobile: str, code: str) -> bool:
     return True
 
 
-def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_codes: bool) -> APIRouter:
+def build_account_router(
+    sessions: Sessions, clock: Clock, secret: str, show_codes: bool, allow_reset: bool = True
+) -> APIRouter:
     router = APIRouter()
     wrong_code = HTTPException(422, "the one-time code is wrong or has expired; ask for a new one")
 
@@ -123,6 +126,8 @@ def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_cod
             accepted = await use_code(session, now, details.mobile, body.otp)
         if not accepted:
             raise wrong_code
+        # scrypt is slow on purpose: it runs on a thread so other requests are not held up.
+        hashed = await asyncio.to_thread(password_hash, body.password)
         async with sessions.begin() as session:
             await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:m))"), {"m": details.mobile})
             existing = await session.scalar(
@@ -142,7 +147,7 @@ def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_cod
                 applied_at=now,
                 status="PENDING_FEE",
                 registration_no=f"PH26-{secrets.token_hex(4).upper()}",
-                password_hash=password_hash(body.password),
+                password_hash=hashed,
                 **details.model_dump(exclude={"declaration"}),
             )
             session.add(applicant)
@@ -151,22 +156,28 @@ def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_cod
     @router.post("/login")
     async def login(body: Login):
         now = await clock.now()
+        number = body.registration_no.strip().upper()
+        wrong = HTTPException(401, "wrong registration number or password")
+        locked = HTTPException(429, "too many wrong passwords; try again after 15 minutes")
+        async with sessions() as session:
+            found = await session.scalar(select(Applicant).where(Applicant.registration_no == number))
+        if found is None:
+            raise wrong
+        if found.locked_until and found.locked_until > now:
+            raise locked
+        # Checked with no row lock or database connection held.
+        right = await asyncio.to_thread(password_matches, body.password, found.password_hash)
         failure: HTTPException | None = None
         async with sessions.begin() as session:
-            applicant = await session.scalar(
-                select(Applicant)
-                .where(Applicant.registration_no == body.registration_no.strip().upper())
-                .with_for_update()
-            )
-            if applicant is None:
-                failure = HTTPException(401, "wrong registration number or password")
-            elif applicant.locked_until and applicant.locked_until > now:
-                failure = HTTPException(429, "too many wrong passwords; try again after 15 minutes")
-            elif not password_matches(body.password, applicant.password_hash):
+            applicant = await session.get_one(Applicant, found.id, with_for_update=True)
+            # Looked at again: guesses sent together must not get past the lock.
+            if applicant.locked_until and applicant.locked_until > now:
+                failure = locked
+            elif not right:
                 applicant.failed_logins += 1
                 if applicant.failed_logins >= LOGIN_ATTEMPTS:
                     applicant.failed_logins, applicant.locked_until = 0, now + LOCKED_FOR
-                failure = HTTPException(401, "wrong registration number or password")
+                failure = wrong
             else:
                 applicant.failed_logins, applicant.locked_until = 0, None
         if failure:
@@ -175,7 +186,10 @@ def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_cod
 
     @router.post("/password-reset")
     async def reset(body: Reset):
+        if not allow_reset:
+            raise HTTPException(403, "password reset is switched off until a real SMS service is connected")
         now = await clock.now()
+        hashed = await asyncio.to_thread(password_hash, body.password)
         async with sessions.begin() as session:
             accepted = await use_code(session, now, body.mobile, body.otp)
             applicant = await session.scalar(
@@ -188,7 +202,7 @@ def build_account_router(sessions: Sessions, clock: Clock, secret: str, show_cod
                 .with_for_update()
             )
             if accepted and applicant:
-                applicant.password_hash = password_hash(body.password)
+                applicant.password_hash = hashed
                 applicant.failed_logins, applicant.locked_until = 0, None
         if not accepted:
             raise wrong_code

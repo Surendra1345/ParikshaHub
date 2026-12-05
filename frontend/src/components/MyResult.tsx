@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Credentials } from "../applications";
 
-interface Result {
+export interface Result {
   published: boolean;
   revision: number;
   reason: string;
@@ -26,6 +26,10 @@ export function MyResult({ who, nameOfPost }: { who: Credentials; nameOfPost: (c
     return () => clearInterval(timer);
   }, [who]);
 
+  return <ResultView data={data} nameOfPost={nameOfPost} />;
+}
+
+export function ResultView({ data, nameOfPost }: { data: Result | null; nameOfPost: (code: string) => string }) {
   return (
     <>
       {!data?.published && <p><span className="badge pending">Not published</span></p>}

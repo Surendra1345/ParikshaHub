@@ -29,12 +29,12 @@ A platform that takes a government recruitment exam from application to final se
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
 | Payment gateway simulator and payment worker | Done |
 | Scenario 1 (timeout, repeated and late callback) | Done: automated test and scenario runner |
-| Other simulators, demo data | Not started |
+| Scan hub and messaging simulators, seeded demo data | Done |
 | Seat allocation: centres, runs, checks, activation, controller screen | Done |
 | Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
 | Admit cards: PDF with QR code, batch workers, download, replacement, gate check | Done; no photograph yet |
 | Scenario 4 (workers killed during generation) | Done: automated test and scenario runner |
-| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; no screen yet |
+| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; basic staff screen, no image view |
 | Scenario 7 (broken, damaged and repeated uploads) | Done: automated test and scenario runner |
 | Scoring, revised keys, normalisation, merit list and post selection | Done |
 | Result publication at a set time, with reasons and earlier revisions | Done |
@@ -42,6 +42,8 @@ A platform that takes a government recruitment exam from application to final se
 | Scenario 10 (revised key, with scoring workers killed) | Done: automated test and scenario runner |
 | Load test of result lookups | Done; target not yet shown, see operations |
 | Solution, events, API and operations documents | Done |
+| Result page without sign-in, for result day | Done |
+| Server settings: refuses published secrets, fault switches off | Done |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -99,6 +101,7 @@ parikshahub/
 │   │       ├── trace.py        one ID carried across requests and messages
 │   │       ├── logs.py         JSON logs including the trace ID
 │   │       ├── signing.py      signs and checks callbacks
+│   │       ├── lookup.py       hash for finding a result on result day
 │   │       ├── staff.py        staff sessions and machine token
 │   │       ├── storage.py      reads and writes files in the S3 store
 │   │       ├── districts.py    the 30 fictional districts
@@ -106,7 +109,7 @@ parikshahub/
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets), messaging (SMS and WhatsApp)
-│   │   └── tools/              scenario runner, load test, API document generator
+│   │   └── tools/              scenario runner, load test, API document generator, server secrets check
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
 │   │   ├── script.py.mako      template for new migrations
@@ -148,7 +151,7 @@ parikshahub/
 │   │   ├── *.test.ts           unit tests
 │   │   ├── cards.ts            admit card calls
 │   │   ├── components/             Layout, ExamInfo, PostChoices, AdmitCard
-│   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, Verify, RolePage, SystemStatus, NotFound
+│   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, Verify, RolePage, SystemStatus, Results, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -165,6 +168,7 @@ parikshahub/
 │   ├── workflows/ci.yml            checks run on every pull request
 │   └── pull_request_template.md    headings for PR descriptions
 ├── docker-compose.yml          starts the whole platform with one command
+├── docker-compose.server.yml   extra settings for a server
 ├── .env.example                settings you may override
 ├── .gitignore                  files Git must not store
 ├── .dockerignore               files Docker must not copy
@@ -225,6 +229,20 @@ Local defaults work without any configuration. To override them, copy `.env.exam
 
 Stop with `docker compose down` (add `-v` to delete all local data).
 
+### On a server
+
+The local defaults are published in this repository, so a server uses a second file. Copy `.env.example` to `.env`, replace **every** value (at least 12 letters, digits, `-` or `_`), then:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build --wait
+```
+
+- Nothing starts while a secret is missing, short or still an example value (`docker compose logs preflight` names it).
+- Fault switches are off.
+- The web app listens on `127.0.0.1:5173` for a TLS proxy to forward to. `WEB_ADDRESS=0.0.0.0:80` publishes it directly, without TLS.
+- One-time codes and password reset are off. With no real SMS, set `DEMO_OTP_ON_SCREEN=true` for a demonstration, or nobody can register. Leave `PASSWORD_RESET_ENABLED=false`: with codes on screen, a reset would let anyone who knows a candidate's details take the account.
+- Database passwords take effect only when the volume is new.
+
 ## Application and fee
 
 See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, verifies the mobile number, sets a password and pays from the dashboard.
@@ -245,7 +263,7 @@ The server checks the same rules as the form. The districts are 30 fictional nam
 
 | Request (through the gateway) | Purpose |
 |---|---|
-| `POST /registration/applications` | Apply; returns an application ID and a private token |
+| `POST /registration/applications` | Apply without an account: operators and the scenario runner only (machine token) |
 | `POST /registration/applications/{id}/payment` | Start or reuse the fee order (`x-applicant-token`) |
 | `GET /registration/applications/{id}` | Status, orders, gateway messages, refunds (`x-applicant-token`) |
 | `POST /registration/payments/callback` | Used by the gateway; signed with HMAC (`x-signature`) |
@@ -279,7 +297,7 @@ docker compose up -d --scale payment-worker=2
 | `POST /registration/login`, `POST /registration/password-reset` | Sign in again; set a new password |
 | `GET`, `POST /gateway-checkout/{order}` | The simulator's payer page (web server only) |
 
-**There is no real SMS: the code is shown on the screen**, so in this demonstration it does not prove who owns a number. `DEMO_OTP_ON_SCREEN=false` hides it. Passwords are stored as salted scrypt hashes. The candidate's access key is derived from `CANDIDATE_KEY_SECRET` and the applicant ID; changing that secret locks every account out of its records, and a password reset does not change the key. `POST /registration/applications` still creates an application without an account, for the scenario runner.
+**There is no real SMS: in a local run the code is shown on the screen** (`DEMO_OTP_ON_SCREEN`), so it does not prove who owns a number. Passwords are stored as salted scrypt hashes, computed off the request loop; registration runs two processes (`REGISTRATION_PROCESSES`). The candidate's access key is derived from `CANDIDATE_KEY_SECRET` and the applicant ID; changing that secret locks every account out of its records, and a password reset does not change the key.
 
 An admit card appears only after the controller runs seat allocation, activates it and releases cards. A candidate who pays after a run waits for the next one.
 
@@ -371,7 +389,10 @@ These passwords exist only for local runs. A server sets `PASSWORD_*`, `SESSION_
 | `GET /exam/overview` | staff | Sheets, keys, merit list revisions |
 | `POST /exam/revisions/{n}/publish` | staff | Send a revision for publication with `release_at` |
 | `GET /results/results/{id}` | candidate (`x-applicant-token`) | Result, why it changed, earlier revisions |
+| `POST /results/results/lookup` | anyone with the registration number and date of birth | The same, without signing in |
 | `GET /notify/counts`, `GET /notify/unreached` | staff | Delivery state and the helpdesk list |
+
+**Result day:** http://127.0.0.1:5173/result asks for the registration number and date of birth and talks only to the results service, so it needs neither sign-in nor registration. This is weaker than a password: anyone who knows both sees that result. The web server allows 5 lookups a second per address (bursts of 20) to slow guessing; behind a proxy or a shared network that limit is shared. Results holds only a hash of the two values. Candidates whose fee settled before this change are not found here and use the dashboard.
 
 Rules:
 
@@ -489,8 +510,10 @@ The web server sends `/api/results/results/…` straight to the results service,
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
 - Mobile numbers and email addresses are checked for format only, not verified.
-- The one-time code is shown on screen; there is no captcha or email verification, and the code request is limited per mobile number only.
+- The one-time code is shown on screen in a local run; there is no captcha or email verification, and the code request is limited per mobile number only.
 - A candidate's access key never changes, so a stolen one stays valid.
+- The result page accepts a registration number and date of birth; there is no captcha or per-candidate limit.
+- API description pages are off in running services (`API_DOCS=true` shows them); see `docs/openapi.yaml`.
 - Duplicate registrations are refused only for the same name, mobile and date of birth.
 - Fee waivers, objection payments and a finance screen are not built.
 - The gateway simulator keeps its orders in memory.
