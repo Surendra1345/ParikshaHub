@@ -13,6 +13,7 @@ from app.services.results.models import Publication, ResultRow
 from app.shared.clock import Clock
 from app.shared.events import Event
 from app.shared.outbox import add_event
+from app.shared.posts import POSTS
 
 ANNOUNCE_CHUNK = 500
 
@@ -90,6 +91,39 @@ async def lookup(sessions: Sessions, clock: Clock, applicant_id: UUID, token: st
             {"revision": r.revision, "normalised": r.result["normalised"], "rank": r.result["rank"]}
             for r, _ in shown[1:]
         ],
+    }
+
+
+async def selections(sessions: Sessions, clock: Clock, department: str) -> dict:
+    """Who was selected for one department's posts, in the latest visible revision."""
+    codes = [post.code for post in POSTS if post.department == department]
+    now = await clock.now()
+    async with sessions() as session:
+        publication = await session.scalar(
+            select(Publication).where(_visible(now)).order_by(Publication.revision.desc()).limit(1)
+        )
+        if publication is None:
+            return {"department": department, "published": False, "selected": []}
+        rows = await session.scalars(
+            select(ResultRow)
+            .where(ResultRow.revision == publication.revision, ResultRow.result["post"].astext.in_(codes))
+            .order_by(ResultRow.result["rank"].as_integer())
+        )
+        selected = [
+            {
+                "applicant_id": str(row.applicant_id),
+                "rank": row.result["rank"],
+                "post": row.result["post"],
+                "normalised": row.result["normalised"],
+            }
+            for row in rows
+        ]
+    return {
+        "department": department,
+        "published": True,
+        "revision": publication.revision,
+        "reason": publication.reason,
+        "selected": selected,
     }
 
 

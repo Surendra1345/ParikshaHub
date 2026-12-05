@@ -5,7 +5,7 @@ from app.shared.service import create_service
 from app.shared.staff import require_staff, staff_token
 
 app = create_service("notify")
-router = APIRouter(dependencies=[Depends(require_staff(staff_token()))])
+router = APIRouter(dependencies=[Depends(require_staff(staff_token(), "controller"))])
 
 
 @router.get("/counts")

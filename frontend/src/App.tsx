@@ -5,6 +5,7 @@ import { Apply } from "./pages/Apply";
 import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
 import { Posts } from "./pages/Posts";
+import { Staff } from "./pages/Staff";
 import { RolePage } from "./pages/RolePage";
 import { SystemStatus } from "./pages/SystemStatus";
 import { Verify } from "./pages/Verify";
@@ -17,6 +18,7 @@ export function App() {
         <Route path="roles/:roleId" element={<RolePage />} />
         <Route path="apply" element={<Apply />} />
         <Route path="allocation" element={<Allocation />} />
+        <Route path="staff" element={<Staff />} />
         <Route path="posts" element={<Posts />} />
         <Route path="verify" element={<Verify />} />
         <Route path="status" element={<SystemStatus />} />

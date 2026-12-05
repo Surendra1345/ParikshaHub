@@ -15,7 +15,7 @@ A platform that takes a government recruitment exam from application to final se
 | Database migrations (outbox and inbox tables) | Done |
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
 | Test clock and trace ID | Library done; no clock endpoint yet |
-| Web app: home, role pages, system status, application form and fee payment | Done; no sign-in yet |
+| Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
 | Payment gateway simulator and payment worker | Done |
@@ -87,7 +87,7 @@ parikshahub/
 │   │       ├── trace.py        one ID carried across requests and messages
 │   │       ├── logs.py         JSON logs including the trace ID
 │   │       ├── signing.py      signs and checks callbacks
-│   │       ├── staff.py        staff token check
+│   │       ├── staff.py        staff sessions and machine token
 │   │       ├── storage.py      reads and writes files in the S3 store
 │   │       ├── districts.py    the 30 fictional districts
 │   │       ├── posts.py        departments, posts, duties, vacancies and pay
@@ -255,7 +255,7 @@ docker compose up -d --scale payment-worker=2
 
 ## Seat allocation
 
-Controller screen: http://127.0.0.1:5173/allocation. It asks for the staff token (`local_staff_only` locally; set `STAFF_TOKEN` anywhere else). Load the demo centres, run the allocation, then activate the run.
+Controller screen: http://127.0.0.1:5173/allocation. Sign in as `controller` first. Load the demo centres, run the allocation, then activate the run.
 
 Rules (the ordering within groups and the fallback are our assumptions):
 
@@ -304,7 +304,7 @@ Measured speed on the 8 GB Mac: about 16 to 23 cards a second with two workers, 
 
 ## Answer sheets
 
-All requests need the staff token.
+All requests need a signed-in role (`x-staff-token`) or the machine token.
 
 | Request (through the gateway) | Purpose |
 |---|---|
@@ -318,6 +318,20 @@ All requests need the staff token.
 - A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
 - The ingest worker reads each sheet once. Faint marks go to a person.
 - The sheet is a simplified image with one fixed cell for each of 100 questions and 4 options. Real scanning is out of scope.
+
+## Sign-in and demo logins
+
+Staff sign in at `/staff`. The gateway returns a signed session (8 hours) naming the role; every service checks it. Candidates use the access key given when they apply.
+
+| Username | Local password | Can |
+|---|---|---|
+| `controller` | `local_controller` | Centres, allocation, admit cards, publication, notification state |
+| `expert` | `local_expert` | Publish answer keys |
+| `scanning` | `local_scanning` | Sheet uploads and manual review |
+| `finance` | `local_finance` | Payments, refunds, unsettled orders |
+| `department` | `local_department` | Selection list of the Revenue department only |
+
+These passwords exist only for local runs. A server sets `PASSWORD_*`, `SESSION_SECRET` and `STAFF_TOKEN` (machine access for the scenario runner) in `.env`. There is one account per role, no lockout and no audit of staff actions.
 
 ## Scoring, publication and notices
 
@@ -426,14 +440,14 @@ ruff check . && pytest
 ## Known limitations
 
 - Candidates whose fee settles after a run need a new run, which moves others too. Adding only the newcomers, and centre cancellation, are not built.
-- Staff screens use one shared token until role sign-in is built.
+- Staff screens are basic: one account per role, one fixed department account, no audit of staff actions.
 - Admit cards have an empty photograph box; photo upload is not built. Exam dates are not printed.
 - Candidates recorded before this change have no name on their card and cannot download it.
 - There is no separate urgent queue for single replacement cards yet.
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
 - Mobile numbers and email addresses are checked for format only, not verified.
-- There is no sign-in. An application is protected only by its private token, which the web app keeps for the browser tab.
+- Candidates have no accounts. An application is protected only by its private token, which the web app keeps for the browser tab.
 - One person can submit two applications; duplicates are not detected.
 - Fee waivers, objection payments and a finance screen are not built.
 - The gateway simulator keeps its orders in memory.

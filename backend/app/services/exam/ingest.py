@@ -164,6 +164,20 @@ async def review(sessions: Sessions, barcode: str, answers: str, reviewer: str) 
         sheet.answers, sheet.status, sheet.reviewed_by = answers, "READ", reviewer
 
 
+async def attention(sessions: Sessions, limit: int = 50) -> dict:
+    """The sheets a person has to act on, across all batches."""
+    async with sessions() as session:
+
+        async def sheets(status: str) -> list[dict]:
+            query = select(Sheet).where(Sheet.status == status).order_by(Sheet.barcode).limit(limit)
+            return [
+                {"barcode": s.barcode, "batch_id": s.batch_id, "answers": s.answers, "note": s.note}
+                for s in await session.scalars(query)
+            ]
+
+        return {"review": await sheets("NEEDS_REVIEW"), "rescan": await sheets("CORRUPT")}
+
+
 async def batch_state(sessions: Sessions, batch_id: str) -> dict:
     """What a hub needs after a broken connection: which sheets to send, or scan, again."""
     async with sessions() as session:
