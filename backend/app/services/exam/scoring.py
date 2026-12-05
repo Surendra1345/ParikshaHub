@@ -24,6 +24,7 @@ log = logging.getLogger("parikshahub.scoring")
 
 BATCH = 500
 CHUNK = 500
+INSERTED_AT_ONCE = 5000
 
 
 async def record_candidate(session: AsyncSession, event: Event) -> None:
@@ -129,23 +130,32 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
     if await session.scalar(select(Revision.number).where(Revision.key_version == version)):
         return
     key = await session.get_one(AnswerKey, version)
+    # Columns only: at hundreds of thousands of sheets, whole objects would not fit in memory.
     rows = (
         await session.execute(
-            select(Sheet, Score, ExamCandidate)
+            select(
+                Sheet.applicant_id,
+                Sheet.shift,
+                Sheet.barcode,
+                Score.quarters,
+                Score.wrong,
+                ExamCandidate.date_of_birth,
+                ExamCandidate.post_preferences,
+            )
             .join(Score, (Score.barcode == Sheet.barcode) & (Score.key_version == version))
             .outerjoin(ExamCandidate, ExamCandidate.applicant_id == Sheet.applicant_id)
         )
     ).all()
     scored = [
         Scored(
-            str(sheet.applicant_id),
-            sheet.shift,
-            score.quarters,
-            score.wrong,
-            person.date_of_birth if person else "",
-            tuple(person.post_preferences) if person else (),
+            str(r.applicant_id),
+            r.shift,
+            r.quarters,
+            r.wrong,
+            r.date_of_birth or "",
+            tuple(r.post_preferences or ()),
         )
-        for sheet, score, person in rows
+        for r in rows
     ]
     ranked, stats = await asyncio.to_thread(merit, scored)
     number = 1 + await session.scalar(select(func.coalesce(func.max(Revision.number), 0)))
@@ -160,8 +170,8 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
         )
     )
     await session.flush()
-    sheet_of = {str(sheet.applicant_id): sheet for sheet, _, _ in rows}
-    if ranked:
+    sheet_of = {str(r.applicant_id): r for r in rows}
+    for start in range(0, len(ranked), INSERTED_AT_ONCE):
         await session.execute(
             insert(Merit),
             [
@@ -174,7 +184,7 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
                     "rank": r.rank,
                     "post": r.post,
                 }
-                for r in ranked
+                for r in ranked[start : start + INSERTED_AT_ONCE]
             ],
         )
 

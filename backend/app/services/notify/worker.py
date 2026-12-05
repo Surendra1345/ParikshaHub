@@ -8,6 +8,7 @@ import aio_pika
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.services.notify.alerts import make_alerter
 from app.services.notify.config import NotifySettings
 from app.services.notify.delivery import (
     check_once,
@@ -17,8 +18,9 @@ from app.services.notify.delivery import (
     record_contact,
     send_once,
 )
+from app.services.notify.pace import RedisPace
 from app.services.notify.vendor import HttpVendor
-from app.shared.broker import NOTIFY_CARDS, NOTIFY_INTAKE, NOTIFY_RESULTS
+from app.shared.broker import NOTIFY_ALERTS, NOTIFY_CARDS, NOTIFY_INTAKE, NOTIFY_RESULTS
 from app.shared.clock import SharedClock
 from app.shared.consumer import consume
 from app.shared.database import Database
@@ -32,18 +34,22 @@ async def main() -> None:
     configure_logging()
     settings = NotifySettings()
     sessions = async_sessionmaker(Database(settings.database_url).engine, expire_on_commit=False)
-    clock = SharedClock(Redis.from_url(settings.redis_url))
+    redis = Redis.from_url(settings.redis_url)
+    clock = SharedClock(redis)
+    pace = RedisPace(redis, {"sms": settings.sms_per_second, "whatsapp": settings.whatsapp_per_second})
     vendor = HttpVendor(settings.vendor_url)
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     async with connection:
         await consume(await connection.channel(), NOTIFY_INTAKE, sessions, record_contact, prefetch=50)
         await consume(await connection.channel(), NOTIFY_RESULTS, sessions, queue_notices, prefetch=4)
         await consume(await connection.channel(), NOTIFY_CARDS, sessions, queue_card_notices, prefetch=4)
-        log.info("notify worker started")
         mailer = settings.mailer()
+        alerter = make_alerter(mailer, settings.alert_email)
+        await consume(await connection.channel(), NOTIFY_ALERTS, sessions, alerter, prefetch=4)
+        log.info("notify worker started")
 
         async def phones() -> int:
-            return await send_once(sessions, clock, vendor) + await check_once(sessions, clock, vendor)
+            return await send_once(sessions, clock, vendor, pace) + await check_once(sessions, clock, vendor)
 
         async def mail() -> int:
             return await mail_once(sessions, clock, mailer)

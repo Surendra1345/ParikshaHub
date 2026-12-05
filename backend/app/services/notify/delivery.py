@@ -5,6 +5,7 @@ A message is marked SENDING and saved before the vendor is called. If the worker
 nobody knows whether it went, so it is never sent again on that channel.
 """
 
+import asyncio
 import hmac
 import logging
 from datetime import timedelta
@@ -27,12 +28,22 @@ CHANNELS = ("whatsapp", "sms")  # phone channels, each the fallback of the other
 MAIL = "mail"
 RECEIPT_WAIT = timedelta(seconds=30)
 BATCH = 100
+AT_ONCE = 10  # vendor calls side by side
+BUSY_WAIT = timedelta(seconds=1)
 
 Sessions = async_sessionmaker[AsyncSession]
 
 
 class VendorUnavailable(Exception):
     pass
+
+
+class VendorBusy(Exception):
+    """The vendor refused because of its limit: the message certainly did not go."""
+
+
+class Pace(Protocol):
+    async def wait(self, channel: str) -> None: ...
 
 
 class Mailer(Protocol):
@@ -160,24 +171,36 @@ async def _claim(sessions: Sessions, now, channels: tuple[str, ...]) -> tuple[li
     return claimed, contacts
 
 
-async def _finish(sessions: Sessions, row: Notification, status: str) -> None:
+async def _finish(sessions: Sessions, row: Notification, status: str, again_at=None) -> None:
     async with sessions.begin() as session:
         stored = await session.get_one(Notification, (row.applicant_id, row.kind, row.revision, row.channel))
         if stored.status == "SENDING":
             stored.status = status
+            if again_at:
+                stored.check_at = again_at
 
 
-async def send_once(sessions: Sessions, clock: Clock, vendor: Vendor) -> int:
+async def send_once(sessions: Sessions, clock: Clock, vendor: Vendor, pace: Pace | None = None) -> int:
     rows, contacts = await _claim(sessions, await clock.now(), CHANNELS)
-    for row in rows:
-        try:
-            await vendor.send(
-                row.channel, message_id(row), contacts[row.applicant_id].mobile, message_text(row)
-            )
-        except VendorUnavailable:
-            log.warning("no answer for %s; waiting for a receipt", message_id(row))
-            continue
-        await _finish(sessions, row, "SENT")
+    free = asyncio.Semaphore(AT_ONCE)
+
+    async def send(row: Notification) -> None:
+        if pace:
+            await pace.wait(row.channel)
+        async with free:
+            try:
+                await vendor.send(
+                    row.channel, message_id(row), contacts[row.applicant_id].mobile, message_text(row)
+                )
+            except VendorBusy:
+                await _finish(sessions, row, "PENDING", await clock.now() + BUSY_WAIT)
+                return
+            except VendorUnavailable:
+                log.warning("no answer for %s; waiting for a receipt", message_id(row))
+                return
+            await _finish(sessions, row, "SENT")
+
+    await asyncio.gather(*map(send, rows))
     return len(rows)
 
 

@@ -162,6 +162,9 @@ async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions)
     await deliver_events(sessions, storage)
     state = await ingest.batch_state(sessions, "B-1")
     assert (state["rescan"], state["review"]) == (["S-1"], ["S-2"])
+    async with sessions() as session:
+        told = await session.scalars(select(OutboxEvent).where(OutboxEvent.type == "SheetRejected"))
+        assert [e.payload["barcode"] for e in told] == ["S-1"]
 
     rescan = draw("S-1", "A" * QUESTIONS)
     await ingest.receive(sessions, storage, "S-1", digest(rescan), rescan)

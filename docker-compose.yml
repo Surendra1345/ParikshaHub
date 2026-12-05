@@ -287,6 +287,10 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
       VENDOR_URL: http://messaging:3000
+      SMS_PER_SECOND: ${SMS_PER_SECOND:-95}
+      WHATSAPP_PER_SECOND: ${WHATSAPP_PER_SECOND:-0}
+      # Who is mailed when something needs a person, such as an unreadable sheet.
+      ALERT_EMAIL: ${ALERT_EMAIL:-scanning@parikshahub.test}
       SMTP_HOST: ${SMTP_HOST:-mail}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
@@ -404,6 +408,9 @@ services:
       STORAGE_URL: http://storage:8333
       EXAM_DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
       MESSAGING_URL: http://messaging:3000
+      MAIL_API_URL: http://mail:8025
+      DEPARTMENT_URL: http://departments:3000
+      ALERT_EMAIL: ${ALERT_EMAIL:-scanning@parikshahub.test}
       RESULTS_DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
       NOTIFY_DATABASE_URL: postgresql+psycopg://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
     depends_on:
@@ -419,6 +426,8 @@ services:
       results-worker: { condition: service_started }
       notify-worker: { condition: service_started }
       messaging: { condition: service_healthy }
+      departments: { condition: service_healthy }
+      mail: { condition: service_started }
 
   exam-day:
     # Candidates sit the examination and the scanning hub uploads their sheets.
