@@ -303,6 +303,162 @@
         ]
       }
     },
+    "/registration/otp": {
+      "post": {
+        "summary": "Send Code",
+        "operationId": "registration_send_code_otp_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/accounts": {
+      "post": {
+        "summary": "Register",
+        "operationId": "registration_register_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Register"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/login": {
+      "post": {
+        "summary": "Login",
+        "operationId": "registration_login_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/password-reset": {
+      "post": {
+        "summary": "Reset",
+        "operationId": "registration_reset_password_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
     "/allocation/summary": {
       "get": {
         "summary": "Summary",
@@ -1594,20 +1750,20 @@
       },
       "Login": {
         "properties": {
-          "username": {
+          "registration_no": {
             "type": "string",
-            "maxLength": 40,
-            "title": "Username"
+            "maxLength": 20,
+            "title": "Registration No"
           },
           "password": {
             "type": "string",
-            "maxLength": 200,
+            "maxLength": 100,
             "title": "Password"
           }
         },
         "type": "object",
         "required": [
-          "username",
+          "registration_no",
           "password"
         ],
         "title": "Login"
@@ -1802,6 +1958,84 @@
           "declaration"
         ],
         "title": "NewApplication"
+      },
+      "Register": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "otp": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Otp"
+          },
+          "application": {
+            "$ref": "#/components/schemas/NewApplication"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password",
+          "otp",
+          "application"
+        ],
+        "title": "Register"
+      },
+      "Reset": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "otp": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Otp"
+          },
+          "registration_no": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Registration No"
+          },
+          "mobile": {
+            "type": "string",
+            "pattern": "^[6-9]\\d{9}$",
+            "title": "Mobile"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth"
+          }
+        },
+        "type": "object",
+        "required": [
+          "password",
+          "otp",
+          "registration_no",
+          "mobile",
+          "date_of_birth"
+        ],
+        "title": "Reset"
+      },
+      "SendCode": {
+        "properties": {
+          "mobile": {
+            "type": "string",
+            "pattern": "^[6-9]\\d{9}$",
+            "title": "Mobile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mobile"
+        ],
+        "title": "SendCode"
       },
       "CentreInput": {
         "properties": {

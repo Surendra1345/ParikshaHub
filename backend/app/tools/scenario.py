@@ -522,18 +522,24 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
                     ],
                 },
             )
-        for start in range(0, count, 16):
-            await asyncio.gather(
-                *(
-                    call(
+
+        async def upload(barcode: str) -> None:
+            for attempt in range(1, 6):  # a hub sends again; the service takes a repeat once
+                try:
+                    await call(
                         "POST",
-                        f"/exam/sheets/{b}/image",
-                        content=files[b],
-                        headers={"x-sha256": sha(files[b])},
+                        f"/exam/sheets/{barcode}/image",
+                        content=files[barcode],
+                        headers={"x-sha256": sha(files[barcode])},
                     )
-                    for b in order[start : start + 16]
-                )
-            )
+                    return
+                except httpx.HTTPError:
+                    if attempt == 5:
+                        raise
+                    await asyncio.sleep(attempt)
+
+        for start in range(0, count, 16):
+            await asyncio.gather(*map(upload, order[start : start + 16]))
         overview = lambda: call("GET", "/exam/overview")  # noqa: E731
         await wait_for(overview, lambda o: set(o["sheets"]) == {"READ"}, "every sheet to be read", 600)
         await wait_for(

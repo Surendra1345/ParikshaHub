@@ -147,7 +147,7 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
           <Details rows={summary(review, nameOfPost)} />
           <div className="actions">
             <button className="secondary" onClick={() => setReview(null)}>Edit details</button>
-            <button disabled={busy} onClick={() => onSubmit(review)}>Submit application</button>
+            <button disabled={busy} onClick={() => onSubmit(review)}>Continue to verification</button>
           </div>
         </section>
       )}

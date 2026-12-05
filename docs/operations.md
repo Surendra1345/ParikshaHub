@@ -28,7 +28,7 @@ docker compose up -d --scale scoring-worker=4 --scale admit-card-worker=4
 
 ## Settings for a server
 
-Copy `.env.example` to `.env` before the first start and replace every value. Set `FAULTS_ENABLED=false`: fault switches kill worker processes. Publish only the web port, behind TLS; the gateway and RabbitMQ screen ports are bound to the machine itself.
+Copy `.env.example` to `.env` before the first start and replace every value. Keep `CANDIDATE_KEY_SECRET` for the life of the data. Set `FAULTS_ENABLED=false`: fault switches kill worker processes. Publish only the web port, behind TLS; the gateway and RabbitMQ screen ports are bound to the machine itself.
 
 ## When things break
 

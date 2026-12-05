@@ -19,6 +19,7 @@ DUMMY = {
     "PAYMENT_GATEWAY_URL": "http://localhost",
     "PAYMENT_GATEWAY_SECRET": "x",
     "VENDOR_URL": "http://localhost",
+    "CANDIDATE_KEY_SECRET": "x",
 }
 SERVICES = ("registration", "allocation", "exam", "results", "notify")
 SKIP = ("/health", "/ready")

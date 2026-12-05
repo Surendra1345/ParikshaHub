@@ -26,6 +26,10 @@ class Faults(BaseModel):
     query_status: str | None = None  # make the status query disagree
 
 
+class Choice(BaseModel):
+    outcome: Literal["SUCCESS", "FAILED", "PENDING"]
+
+
 class Order(BaseModel):
     order_id: str
     reference: str
@@ -37,7 +41,8 @@ class RefundRequest(BaseModel):
     amount_paise: int
 
 
-def create_simulator(secret: str, callback_url: str) -> FastAPI:
+def create_simulator(secret: str, callback_url: str, checkout: bool = False) -> FastAPI:
+    """With checkout on, an order with no fault set waits for the payer to choose what happens."""
     app = create_app("payment-gateway")
     faults: dict[str, Faults] = {}
     orders: dict[str, dict] = {}
@@ -70,8 +75,10 @@ def create_simulator(secret: str, callback_url: str) -> FastAPI:
     async def create_order(body: Order):
         plan = faults.get(body.reference, Faults())
         if body.order_id not in orders:  # the same order ID never charges twice
-            orders[body.order_id] = {**body.model_dump(), "status": plan.outcome, "refunds": {}}
-            if plan.callbacks:
+            waits = checkout and body.reference not in faults
+            status = "PENDING" if waits else plan.outcome
+            orders[body.order_id] = {**body.model_dump(), "status": status, "refunds": {}}
+            if plan.callbacks and not waits:
                 task = asyncio.create_task(callbacks_later(body.order_id, plan.callbacks))
                 background.add(task)
                 task.add_done_callback(background.discard)
@@ -84,6 +91,25 @@ def create_simulator(secret: str, callback_url: str) -> FastAPI:
             raise HTTPException(404, "unknown order")
         plan = faults.get(orders[order_id]["reference"], Faults())
         return {"order_id": order_id, "status": plan.query_status or orders[order_id]["status"]}
+
+    def payable(order_id: str) -> dict:
+        if order_id not in orders:
+            raise HTTPException(404, "unknown order")
+        return {key: orders[order_id][key] for key in ("order_id", "amount_paise", "status")}
+
+    # The payer's page. Only these two routes are reachable from the browser.
+    @app.get("/checkout/{order_id}")
+    async def checkout_view(order_id: str):
+        return payable(order_id)
+
+    @app.post("/checkout/{order_id}")
+    async def checkout_choose(order_id: str, body: Choice):
+        if payable(order_id)["status"] == "PENDING" and body.outcome != "PENDING":
+            orders[order_id]["status"] = body.outcome
+            task = asyncio.create_task(callbacks_later(order_id, 1))
+            background.add(task)
+            task.add_done_callback(background.discard)
+        return payable(order_id)
 
     @app.post("/orders/{order_id}/refunds")
     async def refund(order_id: str, body: RefundRequest):
@@ -111,4 +137,8 @@ def create_simulator(secret: str, callback_url: str) -> FastAPI:
 
 
 def app() -> FastAPI:
-    return create_simulator(os.environ["PAYMENT_GATEWAY_SECRET"], os.environ["CALLBACK_URL"])
+    return create_simulator(
+        os.environ["PAYMENT_GATEWAY_SECRET"],
+        os.environ["CALLBACK_URL"],
+        os.environ.get("CHECKOUT_PAGE", "false").lower() == "true",
+    )

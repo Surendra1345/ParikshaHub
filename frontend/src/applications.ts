@@ -24,7 +24,8 @@ export interface NewApplication {
 export interface Application extends Omit<NewApplication, "declaration"> {
   status: string;
   applied_at: string;
-  payments: { order_id: string; status: string; amount_paise: number }[];
+  registration_no?: string | null;
+  payments: { order_id: string; status: string; amount_paise: number; paid_at?: string | null }[];
   refunds: { order_id: string; status: string }[];
 }
 
@@ -109,7 +110,7 @@ export const apply = (details: NewApplication) =>
   });
 
 export const payFee = (who: Credentials) =>
-  request(`/applications/${who.applicant_id}/payment`, { method: "POST", headers: owner(who) });
+  request<{ order_id: string; status: string }>(`/applications/${who.applicant_id}/payment`, { method: "POST", headers: owner(who) });
 
 export const loadApplication = (who: Credentials) =>
   request<Application>(`/applications/${who.applicant_id}`, { headers: owner(who) });

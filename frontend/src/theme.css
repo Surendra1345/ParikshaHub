@@ -98,3 +98,5 @@ button:disabled { opacity: 0.6; cursor: default; }
 .form select { max-width: 100%; min-width: 0; }
 .details dd { white-space: pre-line; }
 .card-action { color: var(--blue); font-weight: 600; }
+summary { cursor: pointer; color: var(--blue); font-weight: 600; margin-bottom: 10px; }
+@media print { header, footer, .notice, .skip, button, a.button { display: none !important; } }
