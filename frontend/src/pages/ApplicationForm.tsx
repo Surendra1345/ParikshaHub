@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { genders, latestBirthDate, qualifications, readForm, summary, type NewApplication } from "../applications";
 import { ExamInfo } from "../components/ExamInfo";
 import { PostChoices } from "../components/PostChoices";
 import { districts } from "../districts";
-import { postName, usePosts } from "../posts";
+import { payRange, postName, qualifies, usePosts } from "../posts";
 
 function Options({ values }: { values: [string, string][] }) {
   return (
@@ -32,6 +33,10 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
   const [error, setError] = useState("");
   const [qualification, setQualification] = useState("");
   const { posts, failed } = usePosts();
+  const [params] = useSearchParams();
+  const first = params.get("post") ?? "";
+  const wanted = posts.find((p) => p.code === first);
+  useEffect(() => window.scrollTo(0, 0), []);
   const nameOfPost = (code: string) => {
     const post = posts.find((p) => p.code === code);
     return post ? postName(post) : code;
@@ -51,6 +56,21 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
 
   return (
     <>
+      {!review && wanted && (
+        <section className="hero">
+          <h2>Applying for: {postName(wanted)}</h2>
+          <p>{wanted.description}</p>
+          <p className="muted">
+            {wanted.vacancies} vacancies · {qualifications[wanted.qualification]} or higher · {payRange(wanted)}
+          </p>
+          <p><Link to="/posts">Choose a different post</Link></p>
+        </section>
+      )}
+      {!review && wanted && qualification && !qualifies(qualification, wanted) && (
+        <p className="alert" role="alert">
+          Your qualification is not enough for this post. Choose another one under “Posts you are applying for”.
+        </p>
+      )}
       {!review && <ExamInfo />}
       {failed && <p className="alert" role="alert">The list of posts could not be loaded. Reload the page.</p>}
       <form className="form" onSubmit={check} hidden={review !== null}>
@@ -89,7 +109,7 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
           </label>
         </fieldset>
 
-        <PostChoices posts={posts} qualification={qualification} />
+        <PostChoices posts={posts} qualification={qualification} first={first} />
 
         <fieldset>
           <legend>5. Exam centre preferences</legend>

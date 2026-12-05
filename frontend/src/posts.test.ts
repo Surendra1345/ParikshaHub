@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { payRange, qualifies, type Post } from "./posts";
+import { applyFor, payRange, qualifies, type Post } from "./posts";
 
 const post = { qualification: "graduate", monthly_pay: [42000, 115000] } as Post;
 
@@ -9,6 +9,10 @@ describe("posts", () => {
     expect(qualifies("graduate", post)).toBe(true);
     expect(qualifies("postgraduate", post)).toBe(true);
     expect(qualifies("", post)).toBe(false);
+  });
+
+  it("links a post to the application form", () => {
+    expect(applyFor("D01-OF")).toBe("/apply?post=D01-OF");
   });
 
   it("writes pay in Indian grouping", () => {

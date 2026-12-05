@@ -187,7 +187,7 @@ Stop with `docker compose down` (add `-v` to delete all local data).
 
 ## Application and fee
 
-See what can be applied for at http://127.0.0.1:5173/posts, then apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
+See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
 
 The catalogue has 40 departments, 120 posts and 3,200 vacancies, each with duties, minimum qualification and pay. All of it is made up (`GET /registration/posts`). An applicant chooses one to five posts in order of preference and only those the qualification allows; the server checks this too.
 

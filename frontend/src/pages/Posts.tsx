@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { qualifications } from "../applications";
 import { ExamInfo } from "../components/ExamInfo";
-import { payRange, qualifies, usePosts } from "../posts";
+import { applyFor, payRange, qualifies, usePosts } from "../posts";
 
 export function Posts() {
   const { posts, failed } = usePosts();
@@ -34,16 +34,18 @@ export function Posts() {
         {shown.length} posts, {shown.reduce((sum, p) => sum + p.vacancies, 0).toLocaleString("en-IN")} vacancies.
         Departments, duties and pay are made up for this demonstration.
       </p>
+      <p className="muted">Select a post to apply for it.</p>
       <div className="cards">
         {shown.map((p) => (
-          <article key={p.code} className="card">
+          <Link key={p.code} to={applyFor(p.code)} className="card">
             <h3>{p.title}</h3>
             <p><strong>{p.department}</strong></p>
             <p>{p.description}</p>
             <p className="muted">
               {p.vacancies} vacancies · {qualifications[p.qualification]} or higher<br />{payRange(p)}
             </p>
-          </article>
+            <p className="card-action">Apply for this post →</p>
+          </Link>
         ))}
       </div>
     </>

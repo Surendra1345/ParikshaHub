@@ -20,6 +20,9 @@ export const qualifies = (qualification: string, post: Post) =>
 export const payRange = (post: Post) =>
   post.monthly_pay.map((value) => `₹${value.toLocaleString("en-IN")}`).join(" – ") + " a month";
 
+/** The application form with this post as the first preference. */
+export const applyFor = (code: string) => `/apply?post=${encodeURIComponent(code)}`;
+
 export const postName = (post: Post) => `${post.title}, ${post.department}`;
 
 export function usePosts() {
