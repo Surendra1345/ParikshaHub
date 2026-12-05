@@ -1,12 +1,13 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app.services.results import publication
 from app.shared.clock import Clock
+from app.shared.staff import require_staff
 
 
-def build_router(sessions: publication.Sessions, clock: Clock) -> APIRouter:
+def build_router(sessions: publication.Sessions, clock: Clock, token: str) -> APIRouter:
     router = APIRouter()
 
     @router.get("/results/{applicant_id}")
@@ -15,5 +16,15 @@ def build_router(sessions: publication.Sessions, clock: Clock) -> APIRouter:
         if found is None:
             raise HTTPException(404, "no result found")
         return found
+
+    department_only = Depends(require_staff(token, "department"))
+
+    @router.get("/selections")
+    async def selections(department: str | None = None, who: dict = department_only):
+        # A signed-in department sees its own list whatever it asks for.
+        chosen = who["scope"] or department
+        if not chosen:
+            raise HTTPException(422, "name a department")
+        return await publication.selections(sessions, clock, chosen)
 
     return router

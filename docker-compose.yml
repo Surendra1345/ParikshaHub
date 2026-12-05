@@ -81,6 +81,13 @@ services:
     <<: *service
     command: ["uvicorn", "app.services.gateway.main:app", "--host", "0.0.0.0", "--port", "3000"]
     ports: ["127.0.0.1:8080:3000"]
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+      PASSWORD_CONTROLLER: ${PASSWORD_CONTROLLER:-local_controller}
+      PASSWORD_FINANCE: ${PASSWORD_FINANCE:-local_finance}
+      PASSWORD_SCANNING: ${PASSWORD_SCANNING:-local_scanning}
+      PASSWORD_EXPERT: ${PASSWORD_EXPERT:-local_expert}
+      PASSWORD_DEPARTMENT: ${PASSWORD_DEPARTMENT:-local_department}
 
   registration:
     <<: *service
@@ -91,6 +98,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       PAYMENT_GATEWAY_URL: http://payment-gateway:3000
       PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -104,6 +113,7 @@ services:
       STORAGE_URL: http://storage:8333
       CARD_SECRET: ${CARD_SECRET:-local_card_only}
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -115,6 +125,7 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
       STORAGE_URL: http://storage:8333
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -125,6 +136,8 @@ services:
       DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -135,6 +148,7 @@ services:
       DATABASE_URL: postgresql+psycopg://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 

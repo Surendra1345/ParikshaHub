@@ -11,6 +11,7 @@ from app.services.results import publication
 from app.shared.consumer import handle_once
 from app.shared.events import Event
 from app.shared.models import OutboxEvent
+from app.shared.posts import POSTS
 from tests.test_payments import FakeClock
 
 NOW = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
@@ -100,3 +101,19 @@ async def test_each_channel_is_used_at_most_once_and_silence_moves_to_the_other(
         rows = (await session.scalars(select(Notification))).all()
     delivered = {r.applicant_id for r in rows if r.status == "DELIVERED"}
     assert len(delivered) == (0 if len(lose) == 2 else len(APPLICANTS))
+
+
+@pytest.mark.integration
+async def test_a_department_sees_only_visible_selections_for_its_own_posts(sessions):
+    clock = FakeClock()
+    mine = next(p.code for p in POSTS if p.department == "Revenue")
+    other = next(p.code for p in POSTS if p.department != "Revenue")
+    notice = prepared(1, APPLICANTS[:3], clock.time + timedelta(hours=1), 3)
+    for rank, (row, post) in enumerate(zip(notice.payload["rows"], [mine, other, None], strict=True), 1):
+        row["result"] = {"normalised": "50.00", "rank": rank, "post": post}
+    await handle_once(sessions, "r", notice, publication.store_rows)
+
+    assert (await publication.selections(sessions, clock, "Revenue"))["selected"] == []
+    clock.advance(hours=2)
+    selected = (await publication.selections(sessions, clock, "Revenue"))["selected"]
+    assert [s["applicant_id"] for s in selected] == [str(APPLICANTS[0])]

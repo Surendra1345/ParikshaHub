@@ -17,6 +17,7 @@ export function Layout() {
           <nav aria-label="Main">
             <NavLink to="/" end>Home</NavLink>
             <NavLink to="/roles/candidate">Candidate</NavLink>
+            <NavLink to="/staff">Staff sign-in</NavLink>
             <NavLink to="/status">System status</NavLink>
           </nav>
         </div>

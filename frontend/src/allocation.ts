@@ -22,7 +22,7 @@ export async function allocationRequest<T>(token: string, path: string, body?: u
     headers: { "x-staff-token": token, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (response.status === 401) throw new Error("The staff token is not correct.");
+  if (response.status === 401) throw new Error("Sign in as exam controller again.");
   if (!response.ok) {
     const failure = (await response.json().catch(() => null)) as { detail?: unknown } | null;
     throw new Error(typeof failure?.detail === "string" ? failure.detail : `Request failed (${response.status}).`);

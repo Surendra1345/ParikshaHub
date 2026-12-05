@@ -1,0 +1,239 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { postName, usePosts } from "../posts";
+import { parseKey, staffRequest } from "../staff";
+
+/** Loads a page of staff data and refreshes it every few seconds. */
+function useStaffData<T>(session: string, path: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(
+    () =>
+      staffRequest<T>(session, path)
+        .then((value) => { setData(value); setError(""); })
+        .catch((e: Error) => setError(e.message)),
+    [session, path],
+  );
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  return { data, error, refresh };
+}
+
+/** Sends a form and says what happened. */
+function useAction(session: string, after: () => void) {
+  const [message, setMessage] = useState("");
+  const send = (path: string, body: unknown, done: string) => {
+    setMessage("Working…");
+    staffRequest(session, path, body)
+      .then(() => { setMessage(done); after(); })
+      .catch((e: Error) => setMessage(e.message));
+  };
+  return { message, send };
+}
+
+const fields = (event: FormEvent<HTMLFormElement>) => {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  return (name: string) => String(data.get(name) ?? "").trim();
+};
+
+const Problem = ({ text }: { text: string }) => (text ? <p className="alert" role="alert">{text}</p> : null);
+const Status = ({ text }: { text: string }) => (text ? <p role="status">{text}</p> : null);
+
+function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead><tr>{head.map((h) => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+        <tbody>
+          {rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}
+          {rows.length === 0 && <tr><td colSpan={head.length} className="muted">Nothing yet.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+interface Overview {
+  sheets: Record<string, number>;
+  keys: { version: number; reason: string; scored: number }[];
+  revisions: { number: number; key_version: number; candidates: number; reason: string; release_at: string | null }[];
+}
+
+const keyRows = (o: Overview) => o.keys.map((k) => [k.version, k.reason, k.scored]);
+
+export function Controller({ session }: { session: string }) {
+  const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
+  const notices = useStaffData<Record<string, unknown>>(session, "/notify/counts");
+  const { message, send } = useAction(session, refresh);
+
+  function publish(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    send(
+      `/exam/revisions/${value("revision")}/publish`,
+      { release_at: new Date(value("release_at")).toISOString() },
+      "Sent for publication. It becomes visible at the time you chose.",
+    );
+  }
+
+  return (
+    <>
+      <p><Link to="/allocation" className="button">Seat allocation and admit cards</Link></p>
+      <h2>Result revisions</h2>
+      <Problem text={error} />
+      {data && (
+        <Table
+          head={["Revision", "Key", "Candidates", "Reason", "Release time"]}
+          rows={data.revisions.map((r) => [
+            r.number, r.key_version, r.candidates, r.reason,
+            r.release_at ? new Date(r.release_at).toLocaleString("en-IN") : "not scheduled",
+          ])}
+        />
+      )}
+      <h3>Schedule publication</h3>
+      <form className="form" onSubmit={publish}>
+        <label>Revision<input name="revision" type="number" min={1} required /></label>
+        <label>Visible from<input name="release_at" type="datetime-local" required /></label>
+        <button type="submit">Publish</button>
+      </form>
+      <Status text={message} />
+      <h2>Notifications</h2>
+      <Problem text={notices.error} />
+      <pre>{notices.data ? JSON.stringify(notices.data, null, 2) : "…"}</pre>
+    </>
+  );
+}
+
+export function Expert({ session }: { session: string }) {
+  const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
+  const { message, send } = useAction(session, refresh);
+
+  function publish(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    send("/exam/keys", { answers: parseKey(value("answers")), reason: value("reason") }, "Key accepted. Scoring has started.");
+  }
+
+  return (
+    <>
+      <Problem text={error} />
+      <h2>Published keys</h2>
+      {data && <Table head={["Version", "Reason", "Sheets scored"]} rows={keyRows(data)} />}
+      <h2>Publish a key</h2>
+      <form className="form" onSubmit={publish}>
+        <label>
+          100 answers
+          <textarea name="answers" rows={6} required />
+          <small>In question order, separated by spaces. A or AC for accepted options, X for a dropped question.</small>
+        </label>
+        <label>Reason<input name="reason" minLength={3} maxLength={300} required /></label>
+        <button type="submit">Publish key and score</button>
+      </form>
+      <Status text={message} />
+    </>
+  );
+}
+
+interface Waiting { barcode: string; batch_id: string; answers: string | null; note: string | null }
+
+export function Scanning({ session }: { session: string }) {
+  const overview = useStaffData<Overview>(session, "/exam/overview");
+  const { data, error, refresh } = useStaffData<{ review: Waiting[]; rescan: Waiting[] }>(session, "/exam/attention");
+  const { message, send } = useAction(session, refresh);
+
+  function review(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    send(
+      `/exam/sheets/${encodeURIComponent(value("barcode"))}/review`,
+      { answers: value("answers").toUpperCase(), reviewer: value("reviewer") },
+      "Review saved.",
+    );
+  }
+
+  return (
+    <>
+      <Problem text={error || overview.error} />
+      <h2>Sheets by status</h2>
+      {overview.data && <Table head={["Status", "Sheets"]} rows={Object.entries(overview.data.sheets)} />}
+      <h2>Waiting for review</h2>
+      {data && <Table head={["Barcode", "Batch", "Read as", "Note"]} rows={data.review.map((s) => [s.barcode, s.batch_id, s.answers ?? "—", s.note ?? ""])} />}
+      <h2>Damaged: scan again</h2>
+      {data && <Table head={["Barcode", "Batch", "Note"]} rows={data.rescan.map((s) => [s.barcode, s.batch_id, s.note ?? ""])} />}
+      <h2>Record a review</h2>
+      <form className="form" onSubmit={review}>
+        <label>Barcode<input name="barcode" required /></label>
+        <label>
+          Answers<input name="answers" minLength={100} maxLength={100} required />
+          <small>100 characters: A–D, - for blank, * for more than one mark.</small>
+        </label>
+        <label>Your name<input name="reviewer" maxLength={60} required /></label>
+        <button type="submit">Save review</button>
+      </form>
+      <Status text={message} />
+    </>
+  );
+}
+
+interface Money {
+  payments: { status: string; count: number; rupees: number }[];
+  refunds: { status: string; count: number; rupees: number }[];
+  oldest_unsettled: { order_id: string; status: string; created_at: string; checks: number }[];
+}
+
+export function Finance({ session }: { session: string }) {
+  const { data, error } = useStaffData<Money>(session, "/registration/finance/summary");
+  const rows = (list: Money["payments"]) => list.map((p) => [p.status, p.count, `₹${p.rupees.toLocaleString("en-IN")}`]);
+  return (
+    <>
+      <Problem text={error} />
+      {data && (
+        <>
+          <h2>Fee payments</h2>
+          <Table head={["Status", "Orders", "Amount"]} rows={rows(data.payments)} />
+          <h2>Refunds</h2>
+          <Table head={["Status", "Refunds", "Amount"]} rows={rows(data.refunds)} />
+          <h2>Not yet settled by the gateway</h2>
+          <Table
+            head={["Order", "Status", "Since", "Checks"]}
+            rows={data.oldest_unsettled.map((p) => [p.order_id, p.status, new Date(p.created_at).toLocaleString("en-IN"), p.checks])}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+interface Selections {
+  department: string;
+  published: boolean;
+  revision?: number;
+  reason?: string;
+  selected: { applicant_id: string; rank: number; post: string; normalised: string }[];
+}
+
+export function Department({ session }: { session: string }) {
+  const { data, error } = useStaffData<Selections>(session, "/results/selections");
+  const { posts } = usePosts();
+  const title = (code: string) => {
+    const post = posts.find((p) => p.code === code);
+    return post ? postName(post) : code;
+  };
+  return (
+    <>
+      <Problem text={error} />
+      {data && !data.published && <p>No results have been published yet.</p>}
+      {data?.published && (
+        <>
+          <h2>{data.department}: selection list, revision {data.revision}</h2>
+          <p className="muted">{data.reason}</p>
+          <Table
+            head={["Rank", "Application number", "Post", "Normalised marks"]}
+            rows={data.selected.map((s) => [s.rank, s.applicant_id, title(s.post), s.normalised])}
+          />
+        </>
+      )}
+    </>
+  );
+}

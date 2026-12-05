@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { SESSION } from "../staff";
 import { allocationRequest, badge, canActivate, type Summary } from "../allocation";
 
-const STORAGE = "parikshahub.staff";
 const number = (value: number) => value.toLocaleString("en-IN");
 
 export function Allocation() {
-  const [token, setToken] = useState(() => sessionStorage.getItem(STORAGE) ?? "");
+  const [token] = useState(() => sessionStorage.getItem(SESSION) ?? "");
   const [data, setData] = useState<Summary | null>(null);
   const [cards, setCards] = useState({ queued: 0, issued: 0, revoked: 0 });
   const [error, setError] = useState("");
@@ -38,28 +39,15 @@ export function Allocation() {
     }
   }
 
-  function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = String(new FormData(event.currentTarget).get("token"));
-    sessionStorage.setItem(STORAGE, value);
-    setData(null);
-    setToken(value);
-  }
-
   return (
     <>
       <h1>Seat allocation</h1>
       {error && <p className="alert" role="alert">{error}</p>}
 
       {!data && (
-        <form className="form" onSubmit={signIn}>
-          <label>
-            Staff token
-            <input name="token" type="password" required />
-            <small>Role sign-in is not built yet.</small>
-          </label>
-          <button type="submit">Open</button>
-        </form>
+        <p>
+          <Link to="/staff">Sign in as exam controller</Link> to use this page.
+        </p>
       )}
 
       {data && (

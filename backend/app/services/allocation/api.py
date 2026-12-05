@@ -25,7 +25,7 @@ class DemoCentres(BaseModel):
 
 
 def build_router(sessions: runs.Sessions, token: str) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(require_staff(token))])
+    router = APIRouter(dependencies=[Depends(require_staff(token, "controller"))])
 
     @router.get("/summary")
     async def summary():

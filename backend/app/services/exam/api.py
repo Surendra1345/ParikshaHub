@@ -35,9 +35,12 @@ class Release(BaseModel):
 
 
 def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> APIRouter:
-    router = APIRouter(dependencies=[Depends(require_staff(token))])
+    router = APIRouter()
 
-    @router.post("/batches", status_code=201)
+    def only(*roles: str) -> list:
+        return [Depends(require_staff(token, *roles))]
+
+    @router.post("/batches", status_code=201, dependencies=only("scanning"))
     async def declare(manifest: ingest.Manifest):
         try:
             await ingest.declare(sessions, manifest)
@@ -45,14 +48,14 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
             raise HTTPException(409, str(error)) from error
         return {"declared": len(manifest.sheets)}
 
-    @router.get("/batches/{batch_id}")
+    @router.get("/batches/{batch_id}", dependencies=only("scanning"))
     async def state(batch_id: str):
         try:
             return await ingest.batch_state(sessions, batch_id)
         except ingest.NotFound as error:
             raise HTTPException(404, "batch not found") from error
 
-    @router.post("/sheets/{barcode}/image")
+    @router.post("/sheets/{barcode}/image", dependencies=only("scanning"))
     async def image(barcode: str, request: Request, x_sha256: str = Header()):
         content = await request.body()
         if len(content) > LARGEST_SHEET:
@@ -66,7 +69,7 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
 
-    @router.post("/sheets/{barcode}/review")
+    @router.post("/sheets/{barcode}/review", dependencies=only("scanning"))
     async def review(barcode: str, body: Review):
         try:
             await ingest.review(sessions, barcode, body.answers, body.reviewer)
@@ -76,18 +79,22 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
             raise HTTPException(409, str(error)) from error
         return {"status": "READ"}
 
-    @router.get("/overview")
+    @router.get("/attention", dependencies=only("scanning"))
+    async def attention():
+        return await ingest.attention(sessions)
+
+    @router.get("/overview", dependencies=only("scanning", "expert", "controller"))
     async def overview():
         return await scoring.overview(sessions)
 
-    @router.post("/keys", status_code=202)
+    @router.post("/keys", status_code=202, dependencies=only("expert"))
     async def key(body: NewKey):
         try:
             return {"version": await scoring.publish_key(sessions, body.answers, body.reason)}
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
 
-    @router.post("/revisions/{number}/publish", status_code=202)
+    @router.post("/revisions/{number}/publish", status_code=202, dependencies=only("controller"))
     async def publish(number: int, body: Release):
         release_at: datetime = body.release_at
         try:
