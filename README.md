@@ -11,7 +11,8 @@ A platform that takes a government recruitment exam from application to final se
 | Folder structure (backend, frontend, docker) | Done |
 | One-command setup (gateway, 5 services, PostgreSQL, Redis, RabbitMQ, S3 store) | Done |
 | One database and login per service | Done, checked by a script |
-| CI (lint, types, tests, stack start) | Added |
+| CI (lint, tests, stack start) | Added |
+| Database migrations (outbox and inbox tables) | Done |
 | Messaging, workers, simulators, web app, demo data | Not started |
 | Scenarios 1, 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
@@ -20,29 +21,34 @@ A platform that takes a government recruitment exam from application to final se
 
 ```
 parikshahub/
-├── backend/                    Node.js + Express + TypeScript
-│   ├── src/
+├── backend/                    Python 3.13 + FastAPI
+│   ├── app/
 │   │   ├── services/           one folder per service, each started separately
 │   │   │   ├── gateway/
-│   │   │   │   ├── main.ts     starts the gateway and serves /status
-│   │   │   │   └── status.ts   asks every service whether it is ready
-│   │   │   ├── registration/main.ts   starts applications and payments
-│   │   │   ├── allocation/main.ts     starts seats and admit cards
-│   │   │   ├── exam/main.ts           starts sheets and scoring
-│   │   │   ├── results/main.ts        starts publication and lookups
-│   │   │   └── notify/main.ts         starts notifications
+│   │   │   │   ├── main.py     the gateway app and /status
+│   │   │   │   └── status.py   asks every service whether it is ready
+│   │   │   ├── registration/main.py   applications and payments
+│   │   │   ├── allocation/main.py     seats and admit cards
+│   │   │   ├── exam/main.py           sheets and scoring
+│   │   │   ├── results/main.py        publication and lookups
+│   │   │   └── notify/main.py         notifications
 │   │   └── shared/             code used by every service
-│   │       ├── app.ts          base web app with /health and /ready
-│   │       ├── database.ts     PostgreSQL readiness check and shutdown
-│   │       ├── env.ts          reads required settings
-│   │       ├── start.ts        starts a service and stops it cleanly
-│   │       └── index.ts        what services import from shared
+│   │       ├── app.py          base web app with /health and /ready
+│   │       ├── config.py       settings read and checked with Pydantic
+│   │       ├── database.py     SQLAlchemy connection and readiness check
+│   │       └── models.py       outbox and inbox tables
+│   ├── migrations/             Alembic database changes
+│   │   ├── env.py              connects Alembic to a database
+│   │   ├── script.py.mako      template for new migrations
+│   │   └── versions/0001_messaging_tables.py
 │   ├── tests/
-│   │   ├── app.test.ts             health and readiness behaviour
-│   │   └── gateway-status.test.ts  one dead service does not hide the others
-│   ├── package.json            libraries and commands
-│   ├── tsconfig.json           TypeScript settings
-│   └── eslint.config.js        code style rules
+│   │   ├── test_app.py             health and readiness behaviour
+│   │   └── test_gateway_status.py  one dead service does not hide the others
+│   ├── migrate.py              migrates every service database
+│   ├── alembic.ini             Alembic settings
+│   ├── pyproject.toml          test and lint settings
+│   ├── requirements.txt        libraries needed to run
+│   └── requirements-dev.txt    extra libraries for tests and lint
 ├── frontend/                   React + Vite web app (empty for now)
 ├── docker/
 │   ├── backend.Dockerfile      builds the backend image and the test image
@@ -73,7 +79,9 @@ parikshahub/
 
 ## Stack
 
-Node.js, Express, TypeScript, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. Planned and not yet in the code: Drizzle, React and Vite.
+Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. React and Vite are planned for the frontend.
+
+**Departure from the brief:** the brief lists Node.js, Express, TypeScript, and Prisma or Drizzle. This backend uses Python instead. A question about this has been sent to the organisers.
 
 ## Run it
 
@@ -109,7 +117,19 @@ With the stack running, check that no service can reach another's database:
 ./docker/check-isolation.sh
 ```
 
-With Node 24 or later installed, inside `backend/`: `npm ci` then `npm run check`.
+Without Docker, using a virtual environment (Python 3.13):
+
+```bash
+cd backend && python3.13 -m venv .venv
+```
+
+```bash
+source .venv/bin/activate && pip install -r requirements-dev.txt
+```
+
+```bash
+ruff check . && pytest
+```
 
 ## Known limitations
 

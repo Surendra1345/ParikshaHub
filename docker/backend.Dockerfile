@@ -1,16 +1,19 @@
-# One image for the gateway and every backend service; Compose chooses which one runs.
-FROM node:24-alpine AS source
+# One image for the gateway, every backend service and migrations; Compose chooses the command.
+FROM python:3.13-slim AS base
 WORKDIR /app
-COPY backend/package.json backend/package-lock.json ./
-COPY backend/src src
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY backend/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/app app
+COPY backend/migrations migrations
+COPY backend/alembic.ini backend/migrate.py ./
 
-FROM source AS test
-RUN npm ci
-COPY backend/tsconfig.json backend/eslint.config.js ./
+FROM base AS test
+COPY backend/requirements-dev.txt backend/pyproject.toml ./
+RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY backend/tests tests
-CMD ["npm", "run", "check"]
+CMD ["sh", "-c", "ruff check . && pytest -q -p no:cacheprovider"]
 
-FROM source AS runtime
-RUN npm ci --omit=dev && npm cache clean --force
-ENV NODE_ENV=production
-USER node
+FROM base AS runtime
+RUN useradd --system app
+USER app

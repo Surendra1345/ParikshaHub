@@ -1,6 +1,0 @@
-import { createApp, databaseCheck, requiredEnv, startService } from "../../shared";
-
-const database = databaseCheck(requiredEnv("DATABASE_URL"));
-const app = createApp({ name: "allocation", checks: { database: database.check } });
-
-startService("allocation", app, database.close);
