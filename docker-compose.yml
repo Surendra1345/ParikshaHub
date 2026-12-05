@@ -124,6 +124,18 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  web:
+    image: parikshahub-web
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    restart: unless-stopped
+    ports: ["127.0.0.1:5173:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      retries: 20
+
   tests:
     profiles: ["test"]
     image: parikshahub-tests
