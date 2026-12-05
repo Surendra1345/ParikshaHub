@@ -1,0 +1,19 @@
+import { Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { Home } from "./pages/Home";
+import { NotFound } from "./pages/NotFound";
+import { RolePage } from "./pages/RolePage";
+import { SystemStatus } from "./pages/SystemStatus";
+
+export function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Home />} />
+        <Route path="roles/:roleId" element={<RolePage />} />
+        <Route path="status" element={<SystemStatus />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}
