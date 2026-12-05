@@ -30,7 +30,8 @@ from app.tools.runner import INDEPENDENT_NORMALISATION, Report, fee_settled, sha
 
 def _client(base: str, token: bool = True, timeout: float = 120) -> httpx.AsyncClient:
     headers = {"x-staff-token": os.environ["STAFF_TOKEN"]} if token else {}
-    limits = httpx.Limits(max_connections=100)
+    # Idle connections are dropped before the server does it (5 s), so none is reused while closing.
+    limits = httpx.Limits(max_connections=100, keepalive_expiry=2)
     return httpx.AsyncClient(base_url=base, headers=headers, timeout=timeout, limits=limits)
 
 
