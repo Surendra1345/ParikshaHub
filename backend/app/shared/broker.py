@@ -40,7 +40,9 @@ ALLOCATION_RUN = Subscription("allocation.run", ("AllocationRequested",))
 
 ADMIT_CARDS = Subscription("admitcard.bulk", ("AdmitCardBatchRequested",))
 
-SUBSCRIPTIONS: tuple[Subscription, ...] = (ALLOCATION_INTAKE, ALLOCATION_RUN, ADMIT_CARDS)
+SHEET_INGEST = Subscription("ingest.sheet", ("SheetUploaded",))
+
+SUBSCRIPTIONS: tuple[Subscription, ...] = (ALLOCATION_INTAKE, ALLOCATION_RUN, ADMIT_CARDS, SHEET_INGEST)
 
 
 def _dead_letter_to(queue: str) -> dict:

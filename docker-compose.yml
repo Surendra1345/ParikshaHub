@@ -113,6 +113,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      STORAGE_URL: http://storage:8333
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -175,6 +177,24 @@ services:
       rabbitmq: { condition: service_healthy }
       storage: { condition: service_healthy }
 
+  ingest-worker:
+    # Reads uploaded answer sheets. Scale with --scale ingest-worker=4.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.exam.ingest_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STORAGE_URL: http://storage:8333
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
   payment-worker:
     # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
     image: parikshahub-app
@@ -222,6 +242,7 @@ services:
       ALLOCATION_DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
       CARD_SECRET: ${CARD_SECRET:-local_card_only}
       STORAGE_URL: http://storage:8333
+      EXAM_DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
     depends_on:
       gateway: { condition: service_healthy }
       registration: { condition: service_healthy }
@@ -229,6 +250,8 @@ services:
       allocation: { condition: service_healthy }
       allocation-worker: { condition: service_started }
       admit-card-worker: { condition: service_started }
+      exam: { condition: service_healthy }
+      ingest-worker: { condition: service_started }
 
   web:
     image: parikshahub-web

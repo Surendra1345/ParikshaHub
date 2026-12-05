@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**Applications, fee payment, seat allocation and admit cards work (scenarios 1, 2 and 4). Answer sheets and later stages are not built yet.** This section is updated with every change.
+**Applications, fee payment, seat allocation, admit cards and answer sheet upload work (scenarios 1, 2, 4 and 7).** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -25,7 +25,9 @@ A platform that takes a government recruitment exam from application to final se
 | Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
 | Admit cards: PDF with QR code, batch workers, download, replacement, gate check | Done; no photograph yet |
 | Scenario 4 (workers killed during generation) | Done: automated test and scenario runner |
-| Scenarios 7, 10 | Not started |
+| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; no screen yet |
+| Scenario 7 (broken, damaged and repeated uploads) | Done: automated test and scenario runner |
+| Scenario 10 | Not started |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -60,7 +62,12 @@ parikshahub/
 │   │   │   │   ├── config.py       settings
 │   │   │   │   ├── demo.py         seeded made-up centres and candidates
 │   │   │   │   └── models.py       centre, candidate, run and seat tables
-│   │   │   ├── exam/main.py           sheets and scoring
+│   │   │   ├── exam/               answer sheets (scoring later)
+│   │   │   │   ├── main.py, api.py, config.py
+│   │   │   │   ├── ingest.py       declares, receives, reads and reviews sheets
+│   │   │   │   ├── sheet_image.py  reads the simplified sheet
+│   │   │   │   ├── ingest_worker.py
+│   │   │   │   └── models.py       batch, sheet and upload attempt tables
 │   │   │   ├── results/main.py        publication and lookups
 │   │   │   └── notify/main.py         notifications
 │   │   └── shared/             code used by every service
@@ -81,7 +88,7 @@ parikshahub/
 │   │       ├── posts.py        departments, posts, duties, vacancies and pay
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
-│   │   ├── simulators/payment_gateway/  fake gateway with fault switches
+│   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets)
 │   │   └── tools/scenario.py   runs a scenario against the live system
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
@@ -89,7 +96,8 @@ parikshahub/
 │   │   └── versions/
 │   │       ├── shared/         tables every service has
 │   │       ├── registration/   tables only registration has
-│   │       └── allocation/     tables only allocation has
+│   │       ├── allocation/     tables only allocation has
+│   │       └── exam/           tables only exam has
 │   ├── tests/
 │   │   ├── test_app.py             health and readiness behaviour
 │   │   ├── test_gateway_status.py  one dead service does not hide the others
@@ -98,6 +106,7 @@ parikshahub/
 │   │   ├── test_application_form.py  what an application must contain
 │   │   ├── test_allocation.py      scenario 2 and the seat rules on random inputs
 │   │   ├── test_admit_cards.py     scenario 4, card replacement, QR signatures
+│   │   ├── test_ingest.py          scenario 7 and invariant 4 on random uploads
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -169,7 +178,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) and `admitcard.bulk` (AdmitCardBatchRequested).
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk` (AdmitCardBatchRequested) and `ingest.sheet` (SheetUploaded).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -284,6 +293,23 @@ docker compose up -d --scale admit-card-worker=4
 
 Measured speed on the 8 GB Mac: about 16 to 23 cards a second with two workers, including two injected crashes. Nine lakh cards at that rate would take over 15 hours, so a full release needs more workers on a larger machine or faster drawing. This is not yet tested.
 
+## Answer sheets
+
+All requests need the staff token.
+
+| Request (through the gateway) | Purpose |
+|---|---|
+| `POST /exam/batches` | The hub declares its sheets with a SHA-256 for each file |
+| `POST /exam/sheets/{barcode}/image` | Send one file (`x-sha256`) |
+| `GET /exam/batches/{id}` | What is missing, needs a new scan, or waits for review |
+| `POST /exam/sheets/{barcode}/review` | A person enters the answers of a doubtful sheet |
+
+- A damaged file is refused; a repeated file changes nothing.
+- After a broken connection the hub asks what is missing and sends only that.
+- A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
+- The ingest worker reads each sheet once. Faint marks go to a person.
+- The sheet is a simplified image with one fixed cell for each of 100 questions and 4 options. Real scanning is out of scope.
+
 ## Scenarios
 
 With the stack running:
@@ -297,6 +323,7 @@ docker compose run --rm --build scenario 1 --seed 42
 | 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes locally |
 | 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
 | 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
+| 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
 
 ```bash
 docker compose run --rm --build scenario 2 --seed 42
@@ -314,7 +341,11 @@ docker compose run --rm --build scenario 4 --seed 42
 
 Scenario 4 really kills the worker process halfway through a batch, using a fault switch that must be off on a public server (`FAULTS_ENABLED=false`). It makes cards for every stored candidate, so it refuses to run if more than 50,000 are stored.
 
-CI is set up to run all three. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
+```bash
+docker compose run --rm --build scenario 7 --seed 42
+```
+
+CI is set up to run all of them. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 

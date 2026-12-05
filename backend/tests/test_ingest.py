@@ -1,0 +1,159 @@
+import hashlib
+import random
+import re
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+
+from app.services.exam import ingest
+from app.services.exam.models import Sheet, UploadAttempt
+from app.services.exam.sheet_image import CorruptImage, read
+from app.shared.consumer import handle_once
+from app.shared.events import Event
+from app.shared.models import OutboxEvent
+from app.simulators.scan_hub.sheets import draw, random_answers
+from tests.test_admit_cards import MemoryStorage
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_what_is_drawn_is_what_is_read(seed):
+    answers = random_answers(random.Random(seed))
+    assert read(draw("S-1", answers), "S-1") == (answers, [])
+
+
+def test_faint_marks_wrong_barcodes_and_cut_files_are_noticed():
+    image = draw("S-1", "-" * 100, faint=(7,))
+    assert read(image, "S-1")[1] == [7]
+    for broken, barcode in ((image[:-1], "S-1"), (image, "S-2"), (b"junk", "S-1")):
+        with pytest.raises(CorruptImage):
+            read(broken, barcode)
+
+
+class Hub:
+    def __init__(self, count, seed=1):
+        rng = random.Random(seed)
+        self.truth = {f"S-{i}": random_answers(rng) for i in range(count)}
+        self.files = {barcode: draw(barcode, answers) for barcode, answers in self.truth.items()}
+
+    def manifest(self):
+        return ingest.Manifest(
+            batch_id="B-1",
+            hub_id="hub-1",
+            sheets=[
+                ingest.Entry(barcode=b, applicant_id=uuid4(), shift=1, sha256=digest(content))
+                for b, content in self.files.items()
+            ],
+        )
+
+
+async def deliver_events(sessions, storage):
+    """Hands every saved SheetUploaded event to the reader; repeats are expected."""
+    reader = ingest.make_reader(storage)
+    async with sessions() as session:
+        rows = (await session.scalars(select(OutboxEvent).where(OutboxEvent.type == "SheetUploaded"))).all()
+    for row in rows:
+        event = Event(
+            event_id=row.event_id,
+            type=row.type,
+            occurred_at=row.created_at,
+            aggregate_id=row.aggregate_id,
+            payload=row.payload,
+            trace_id="t",
+        )
+        await handle_once(sessions, "ingest", event, reader)
+
+
+async def sheets(sessions):
+    async with sessions() as session:
+        return {s.barcode: s for s in await session.scalars(select(Sheet))}
+
+
+async def events(sessions):
+    async with sessions() as session:
+        return await session.scalar(
+            select(func.count()).select_from(OutboxEvent).where(OutboxEvent.type == "SheetUploaded")
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("seed", range(5))
+async def test_scenario_7_and_invariant_4_under_random_uploads(sessions, seed):
+    """Random damaged, repeated, concurrent-order and conflicting uploads, then a resume."""
+    rng = random.Random(seed)
+    hub, storage = Hub(12, seed), MemoryStorage()
+    manifest = hub.manifest()
+    await ingest.declare(sessions, manifest)
+    await ingest.declare(sessions, manifest)
+
+    for _ in range(40):
+        barcode = rng.choice(list(hub.files))
+        good = hub.files[barcode]
+        action = rng.choice(["good", "good", "damaged", "other", "read"])
+        try:
+            if action == "good":
+                await ingest.receive(sessions, storage, barcode, digest(good), good)
+            elif action == "damaged":
+                await ingest.receive(
+                    sessions, storage, barcode, digest(good), good[: rng.randrange(len(good))]
+                )
+            elif action == "other":
+                other = draw(barcode, "A" * 100)
+                await ingest.receive(sessions, storage, barcode, digest(other), other)
+            else:
+                await deliver_events(sessions, storage)
+        except (ingest.Damaged, ingest.Conflict):
+            pass
+
+    for barcode in (await ingest.batch_state(sessions, "B-1"))["missing"]:
+        good = hub.files[barcode]
+        await ingest.receive(sessions, storage, barcode, digest(good), good)
+    await deliver_events(sessions, storage)
+    await deliver_events(sessions, storage)
+
+    stored = await sheets(sessions)
+    assert {b: s.answers for b, s in stored.items()} == hub.truth
+    assert {s.status for s in stored.values()} == {"READ"}
+    assert await events(sessions) == len(hub.files)  # each sheet handed on exactly once
+
+
+@pytest.mark.integration
+async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions):
+    storage = MemoryStorage()
+    bad = draw("S-1", "A" * 100)[:-5]
+    faint = draw("S-2", "-" * 100, faint=(3,))
+    await ingest.declare(
+        sessions,
+        ingest.Manifest(
+            batch_id="B-1",
+            hub_id="h",
+            sheets=[
+                ingest.Entry(barcode="S-1", applicant_id=uuid4(), shift=1, sha256=digest(bad)),
+                ingest.Entry(barcode="S-2", applicant_id=uuid4(), shift=1, sha256=digest(faint)),
+            ],
+        ),
+    )
+    await ingest.receive(sessions, storage, "S-1", digest(bad), bad)
+    await ingest.receive(sessions, storage, "S-2", digest(faint), faint)
+    await deliver_events(sessions, storage)
+    state = await ingest.batch_state(sessions, "B-1")
+    assert (state["rescan"], state["review"]) == (["S-1"], ["S-2"])
+
+    rescan = draw("S-1", "A" * 100)
+    await ingest.receive(sessions, storage, "S-1", digest(rescan), rescan)
+    await deliver_events(sessions, storage)
+    await ingest.review(sessions, "S-2", "B" * 100, "reviewer")
+    assert {s.status for s in (await sheets(sessions)).values()} == {"READ"}
+    async with sessions() as session:
+        outcomes = list(await session.scalars(select(UploadAttempt.outcome)))
+    assert outcomes == ["stored"] * 3
+
+
+def test_the_review_answer_pattern_accepts_only_a_full_sheet():
+    assert re.fullmatch(ingest.ANSWER_PATTERN, "A-*D" * 25)
+    assert not re.fullmatch(ingest.ANSWER_PATTERN, "E" * 100)
+    assert not re.fullmatch(ingest.ANSWER_PATTERN, "A" * 99)

@@ -11,7 +11,7 @@ import random
 import sys
 import time
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from redis.asyncio import Redis
@@ -27,6 +27,7 @@ from app.shared.districts import DISTRICTS
 from app.shared.events import Event
 from app.shared.storage import S3Storage
 from app.shared.trace import use_trace_id
+from app.simulators.scan_hub.sheets import draw, random_answers
 
 
 class Report:
@@ -343,14 +344,118 @@ async def scenario_4(args: argparse.Namespace, report: Report) -> None:
     await database.dispose()
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4}
+async def scenario_7(args: argparse.Namespace, report: Report) -> None:
+    """A hub's uploads break off, arrive damaged and are repeated. No sheet lost or taken twice."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["EXAM_DATABASE_URL"])
+    run = f"{args.seed}-{uuid4().hex[:8]}"
+    batch = f"scenario-{run}"
+    count = args.applicants if args.applicants_given else 300
+    truth = {f"S{run}-{i:05d}": random_answers(rng) for i in range(count)}
+    files = {barcode: draw(barcode, answers) for barcode, answers in truth.items()}
+    torn = rng.sample(sorted(files), 3)  # scanned badly: declared and sent complete, but unreadable
+    good_scans = {barcode: files[barcode] for barcode in torn}
+    for barcode in torn:
+        files[barcode] = files[barcode][: len(files[barcode]) // 2]
+    manifest = {
+        "batch_id": batch,
+        "hub_id": "hub-sim",
+        "sheets": [
+            {"barcode": b, "applicant_id": str(uuid4()), "shift": rng.randrange(1, 4), "sha256": sha(c)}
+            for b, c in files.items()
+        ],
+    }
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/exam",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=60,
+    ) as api:
+
+        async def send(barcode: str, content: bytes, declared: str | None = None) -> int:
+            headers = {"x-sha256": declared or sha(content)}
+            return (await api.post(f"/sheets/{barcode}/image", content=content, headers=headers)).status_code
+
+        async def state() -> dict:
+            response = await api.get(f"/batches/{batch}")
+            response.raise_for_status()
+            return response.json()
+
+        for _ in range(2):
+            (await api.post("/batches", json=manifest)).raise_for_status()
+        order = rng.sample(sorted(files), len(files))
+        first_try = order[: len(order) * 6 // 10]
+        damaged = set(rng.sample(first_try, len(first_try) // 10))
+        print(
+            f"fault: connection drops after {len(first_try)} of {count} files; "
+            f"{len(damaged)} arrive cut short"
+        )
+        answers = []
+        for barcode in first_try:
+            content = files[barcode]
+            if barcode in damaged:
+                answers.append(await send(barcode, content[:100], sha(content)))
+            else:
+                await send(barcode, content)
+        report.check("every damaged file is refused", set(answers), {422})
+        missing = (await state())["missing"]
+        report.check("hub is told what is missing", len(missing), count - len(first_try) + len(damaged))
+        print(
+            "fault: the hub resumes, sending the missing files and half of the others again, several at once"
+        )
+        resend = missing + rng.sample(first_try, len(first_try) // 2) + missing[: len(missing) // 3]
+        rng.shuffle(resend)
+        for start in range(0, len(resend), 8):
+            await asyncio.gather(*(send(b, files[b]) for b in resend[start : start + 8]))
+
+        settled = await wait_for(state, lambda s: not s["counts"].get("UPLOADED"), "sheets to be read", 300)
+        report.check("unreadable scans are asked for again", settled["rescan"], sorted(torn))
+        for barcode in torn:
+            await send(barcode, good_scans[barcode])
+        victim = next(b for b in order if b not in torn)
+        print("fault: a different image arrives for a sheet already received")
+        report.check("conflicting image is refused", await send(victim, draw(victim, "A" * 100)), 409)
+        final = await wait_for(state, lambda s: s["counts"].get("READ") == count, "all sheets read", 300)
+        report.check("nothing missing, unreadable or waiting", final["counts"], {"READ": count})
+
+    async with database.connect() as connection:
+        stored = dict(
+            (
+                await connection.execute(
+                    text("SELECT barcode, answers FROM sheet WHERE batch_id = :b"), {"b": batch}
+                )
+            ).all()
+        )
+        taken = await connection.scalar(
+            text(
+                "SELECT count(*) FROM (SELECT a.barcode FROM upload_attempt a "
+                "JOIN sheet s ON s.barcode = a.barcode "
+                "WHERE s.batch_id = :b AND a.outcome = 'stored' GROUP BY a.barcode HAVING count(*) > 1) x"
+            ),
+            {"b": batch},
+        )
+    report.check("invariant 4: sheets stored", len(stored), count)
+    report.check(
+        "invariant 4: sheets whose answers differ from the paper",
+        sum(stored[b] != truth[b] for b in truth),
+        0,
+    )
+    report.check("sheets accepted twice (only rescans may be)", taken, len(torn))
+    await database.dispose()
+
+
+def sha(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4, 7: scenario_7}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ParikshaHub scenario runner")
     parser.add_argument("scenario", type=int, choices=sorted(SCENARIOS))
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--applicants", type=int, help="scenarios 2 and 4: sent as events")
+    parser.add_argument("--applicants", type=int, help="number of candidates or sheets")
     parser.add_argument("--bulk", type=int, help="scenario 2: load this many straight into the database")
     args = parser.parse_args()
     args.applicants_given = args.applicants is not None
