@@ -2,4 +2,4 @@
 
 Centres, seats, allocation runs and admit cards, including their workers.
 
-Status: not implemented yet.
+Status: health and database readiness only.

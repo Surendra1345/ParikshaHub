@@ -2,4 +2,4 @@
 
 SMS, WhatsApp and department webhooks, including their workers.
 
-Status: not implemented yet.
+Status: health and database readiness only.
