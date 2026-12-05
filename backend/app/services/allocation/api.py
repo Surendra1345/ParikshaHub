@@ -19,6 +19,10 @@ class CentreInput(BaseModel):
     scribe_places: int = Field(ge=0)
 
 
+class Applicants(BaseModel):
+    applicant_ids: list[UUID] = Field(max_length=100)
+
+
 class DemoCentres(BaseModel):
     seed: int = 1
     count: int = Field(default=450, ge=30, le=450)
@@ -26,6 +30,10 @@ class DemoCentres(BaseModel):
 
 def build_router(sessions: runs.Sessions, token: str) -> APIRouter:
     router = APIRouter(dependencies=[Depends(require_staff(token, "controller"))])
+
+    @router.post("/cards/status")
+    async def card_status(body: Applicants):
+        return await cards.statuses(sessions, body.applicant_ids)
 
     @router.get("/summary")
     async def summary():

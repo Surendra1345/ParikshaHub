@@ -3,7 +3,7 @@
   "info": {
     "title": "ParikshaHub",
     "version": "1.0",
-    "description": "All paths go through the gateway (the web app serves it under /api). Staff calls send x-staff-token: a session from /auth/login or the machine token. Candidate calls send x-applicant-token; account calls send x-account-token. Gateway and hub specific headers: x-signature (payment callback), x-sha256 (sheet upload, raw body)."
+    "description": "All paths go through the gateway (the web app serves it under /api). Staff calls send x-staff-token: a session from /auth/login (staff email and password) or the machine token. Candidate calls send x-applicant-token; account calls send x-account-token. Gateway and hub specific headers: x-signature (payment callback), x-sha256 (sheet upload, raw body)."
   },
   "paths": {
     "/auth/login": {
@@ -266,6 +266,92 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/staff/applicants": {
+      "get": {
+        "summary": "Applicants",
+        "description": "Newest first, fifty at a time.",
+        "operationId": "registration_applicants_staff_applicants_get",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "default": "",
+              "title": "Search"
+            }
+          },
+          {
+            "name": "fee",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "paid",
+                "unpaid"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Fee"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -580,6 +666,63 @@
         },
         "tags": [
           "registration"
+        ]
+      }
+    },
+    "/allocation/cards/status": {
+      "post": {
+        "summary": "Card Status",
+        "operationId": "allocation_card_status_cards_status_post",
+        "parameters": [
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Applicants"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "allocation"
         ]
       }
     },
@@ -2112,6 +2255,120 @@
           "notify"
         ]
       }
+    },
+    "/notify/notices/status": {
+      "post": {
+        "summary": "Notice Status",
+        "operationId": "notify_notice_status_notices_status_post",
+        "parameters": [
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Applicants"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "notify"
+        ]
+      }
+    },
+    "/notify/messages/mine/{applicant_id}": {
+      "get": {
+        "summary": "My Messages",
+        "operationId": "notify_my_messages_messages_mine__applicant_id__get",
+        "parameters": [
+          {
+            "name": "applicant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Applicant Id"
+            }
+          },
+          {
+            "name": "x-applicant-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Applicant-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "notify"
+        ]
+      }
     }
   },
   "components": {
@@ -2412,6 +2669,24 @@
         ],
         "title": "SendCode"
       },
+      "Applicants": {
+        "properties": {
+          "applicant_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Applicant Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "applicant_ids"
+        ],
+        "title": "Applicants"
+      },
       "CentreInput": {
         "properties": {
           "id": {
@@ -2573,9 +2848,16 @@
       "Restoration": {
         "properties": {
           "officer": {
-            "type": "string",
-            "maxLength": 60,
-            "minLength": 2,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Officer"
           },
           "note": {
@@ -2586,9 +2868,6 @@
           }
         },
         "type": "object",
-        "required": [
-          "officer"
-        ],
         "title": "Restoration"
       },
       "Review": {
@@ -2599,16 +2878,22 @@
             "title": "Answers"
           },
           "reviewer": {
-            "type": "string",
-            "maxLength": 60,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Reviewer"
           }
         },
         "type": "object",
         "required": [
-          "answers",
-          "reviewer"
+          "answers"
         ],
         "title": "Review"
       },
@@ -2624,9 +2909,16 @@
             "title": "Reason"
           },
           "officer": {
-            "type": "string",
-            "maxLength": 60,
-            "minLength": 2,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Officer"
           },
           "note": {
@@ -2638,8 +2930,7 @@
         },
         "type": "object",
         "required": [
-          "reason",
-          "officer"
+          "reason"
         ],
         "title": "Withdrawal"
       },

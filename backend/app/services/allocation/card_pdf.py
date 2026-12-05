@@ -13,6 +13,8 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen.canvas import Canvas
 
+from app.shared.schedule import sitting
+
 NAVY = HexColor("#0b2e63")
 QR_SIZE = 120
 
@@ -56,6 +58,7 @@ def render(card: Card, qr_text: str) -> bytes:
     page.drawString(40, height - 68, "Combined Recruitment Examination - Admit Card (demonstration)")
 
     page.setFillColorRGB(0, 0, 0)
+    when = sitting(card.shift)
     rows = [
         ("Name", card.name or "Not recorded"),
         ("Date of birth", card.date_of_birth or "Not recorded"),
@@ -63,6 +66,9 @@ def render(card: Card, qr_text: str) -> bytes:
         ("Exam district", card.district),
         ("Centre", card.centre_id),
         ("Shift", f"{card.shift} of 3"),
+        ("Exam date", when["exam_date"]),
+        ("Report by", when["reporting_time"]),
+        ("Exam starts", when["start_time"]),
         ("Seat number", str(card.seat_no)),
         ("Card version", str(card.version)),
     ]

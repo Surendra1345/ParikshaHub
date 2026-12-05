@@ -20,8 +20,11 @@ def _signature(body: str, secret: str) -> str:
     return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
 
-def issue_session(secret: str, role: str, scope: str | None = None, now: float | None = None) -> str:
-    claims = {"role": role, "scope": scope, "expires": int((now or time.time()) + SESSION_SECONDS)}
+def issue_session(
+    secret: str, role: str, scope: str | None = None, now: float | None = None, name: str | None = None
+) -> str:
+    expires = int((now or time.time()) + SESSION_SECONDS)
+    claims = {"role": role, "scope": scope, "name": name, "expires": expires}
     body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()
     return f"{body}.{_signature(body, secret)}"
 

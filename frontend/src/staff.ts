@@ -2,18 +2,19 @@ export const SESSION = "parikshahub.staff";
 export const ROLE = "parikshahub.role";
 
 export interface SignedIn {
+  email: string;
   role: string;
   scope: string | null;
   session: string;
 }
 
-export async function signIn(username: string, password: string): Promise<SignedIn> {
+export async function signIn(email: string, password: string): Promise<SignedIn> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ email, password }),
   });
-  if (response.status === 401) throw new Error("Wrong username or password.");
+  if (response.status === 401) throw new Error("Wrong email or password.");
   if (!response.ok) throw new Error("Sign-in is not available.");
   return (await response.json()) as SignedIn;
 }

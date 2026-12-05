@@ -1,6 +1,7 @@
 import hashlib
 from collections import Counter
 from dataclasses import replace
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -17,6 +18,7 @@ from app.shared.consumer import handle_once
 from app.shared.districts import DISTRICTS
 from app.shared.events import Event
 from app.shared.models import OutboxEvent
+from app.shared.schedule import sitting
 from tests.test_allocation import OPENED, deliver, fee_settled, prepare, run_once
 
 
@@ -40,6 +42,11 @@ def test_the_same_card_always_gives_the_same_pdf():
     pdf = render(CARD, "http://example.test/verify?card=c1")
     assert pdf.startswith(b"%PDF")
     assert render(CARD, "http://example.test/verify?card=c1") == pdf
+
+
+def test_each_shift_has_a_date_a_start_and_an_earlier_reporting_time():
+    assert sitting(1) == {"exam_date": "16 January 2027", "reporting_time": "09:00", "start_time": "10:00"}
+    assert sitting(2)["start_time"] == "14:30" and sitting(3)["exam_date"] == "17 January 2027"
 
 
 def test_a_qr_signature_cannot_be_made_without_the_secret():
@@ -194,5 +201,12 @@ async def test_only_the_owner_can_download_the_card(sessions):
         mine = await client.get(address, headers={"x-applicant-token": token})
         stranger = await client.get(address, headers={"x-applicant-token": "guess"})
         nobody = await client.get(address)
+        view = await client.get(f"/cards/mine/{owner.id}", headers={"x-applicant-token": token})
+    assert view.json()["exam_date"] == sitting(view.json()["shift"])["exam_date"]
+    status = (await cards.statuses(sessions, [UUID(owner.id)]))[owner.id]
+    assert status["card"] == "ISSUED" and status["seat"]["shift"] == view.json()["shift"]
+    async with sessions() as session:
+        news = await session.scalar(select(OutboxEvent).where(OutboxEvent.type == "AdmitCardsIssued"))
+    assert news.payload["cards"] == [{"applicant_id": owner.id, "version": 1}]
     assert mine.status_code == 200 and mine.content.startswith(b"%PDF")
     assert stranger.status_code == nobody.status_code == 404

@@ -8,6 +8,9 @@ export interface MyCard {
   centre_id?: string;
   shift?: number;
   seat_no?: number;
+  exam_date?: string;
+  reporting_time?: string;
+  start_time?: string;
 }
 
 export interface CardCheck {
@@ -16,6 +19,9 @@ export interface CardCheck {
   centre_id?: string;
   shift?: number;
   seat_no?: number;
+  exam_date?: string;
+  reporting_time?: string;
+  start_time?: string;
 }
 
 const owner = (who: Credentials) => ({ "x-applicant-token": who.token });

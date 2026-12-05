@@ -17,7 +17,7 @@ export function Staff() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    signIn(String(data.get("username")), String(data.get("password")))
+    signIn(String(data.get("email")), String(data.get("password")))
       .then((signed) => { remember(signed); setWho(signed); setError(""); })
       .catch((e: Error) => setError(e.message));
   }
@@ -29,10 +29,9 @@ export function Staff() {
         {error && <p className="alert" role="alert">{error}</p>}
         <form className="form" onSubmit={submit}>
           <label>
-            Role
-            <select name="username">
-              {Object.entries(PANELS).map(([id, role]) => <option key={id} value={id}>{role.title}</option>)}
-            </select>
+            Staff email
+            <input name="email" type="email" required maxLength={200} autoComplete="username" placeholder="controller@parikshahub.test" />
+            <small>Given to you by the board. There is no staff sign-up.</small>
           </label>
           <label>Password<input name="password" type="password" required /></label>
           <button type="submit">Sign in</button>
@@ -46,7 +45,10 @@ export function Staff() {
   return (
     <>
       <h1>{role.title}</h1>
-      <p><button className="secondary" onClick={() => { remember(null); setWho(null); }}>Sign out</button></p>
+      <p className="muted">
+        Signed in as <strong>{who.email}</strong>{" "}
+        <button className="secondary" onClick={() => { remember(null); setWho(null); }}>Sign out</button>
+      </p>
       <Panel session={who.session} />
     </>
   );

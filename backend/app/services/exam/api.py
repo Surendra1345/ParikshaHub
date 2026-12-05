@@ -14,7 +14,7 @@ LARGEST_SHEET = 200_000  # bytes
 
 class Review(BaseModel):
     answers: str = Field(pattern=ingest.ANSWER_PATTERN)
-    reviewer: str = Field(min_length=1, max_length=60)
+    reviewer: str | None = Field(None, min_length=1, max_length=60)  # operators' scripts only
 
 
 class NewKey(BaseModel):
@@ -33,12 +33,12 @@ class NewKey(BaseModel):
 
 class Withdrawal(BaseModel):
     reason: Literal["ABSENT", "LOST", "UNREADABLE"]
-    officer: str = Field(min_length=2, max_length=60)
+    officer: str | None = Field(None, min_length=2, max_length=60)  # operators' scripts only
     note: str = Field(default="", max_length=300)
 
 
 class Restoration(BaseModel):
-    officer: str = Field(min_length=2, max_length=60)
+    officer: str | None = Field(None, min_length=2, max_length=60)  # operators' scripts only
     note: str = Field(default="", max_length=300)
 
 
@@ -46,8 +46,20 @@ class Release(BaseModel):
     release_at: AwareDatetime
 
 
+def actor(who: dict, given: str | None) -> str:
+    """The signed-in person is recorded, whatever the request says. The machine token must name one."""
+    name = who.get("name") or given
+    if not name:
+        raise HTTPException(422, "say who is deciding this")
+    return name
+
+
 def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> APIRouter:
     router = APIRouter()
+
+    # Routes that record who decided take the signed-in person.
+    a_scanner = Depends(require_staff(token, "scanning"))
+    the_controller = Depends(require_staff(token, "controller"))
 
     def only(*roles: str) -> list:
         return [Depends(require_staff(token, *roles))]
@@ -81,10 +93,10 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
 
-    @router.post("/sheets/{barcode}/review", dependencies=only("scanning"))
-    async def review(barcode: str, body: Review):
+    @router.post("/sheets/{barcode}/review")
+    async def review(barcode: str, body: Review, who: dict = a_scanner):
         try:
-            await ingest.review(sessions, barcode, body.answers, body.reviewer)
+            await ingest.review(sessions, barcode, body.answers, actor(who, body.reviewer))
         except ingest.NotFound as error:
             raise HTTPException(404, "sheet not found") from error
         except ingest.Conflict as error:
@@ -95,20 +107,20 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
     async def outstanding():
         return await ingest.outstanding(sessions)
 
-    @router.post("/sheets/{barcode}/withdraw", dependencies=only("controller"))
-    async def withdraw(barcode: str, body: Withdrawal):
+    @router.post("/sheets/{barcode}/withdraw")
+    async def withdraw(barcode: str, body: Withdrawal, who: dict = the_controller):
         try:
-            await ingest.withdraw(sessions, barcode, body.reason, body.officer, body.note)
+            await ingest.withdraw(sessions, barcode, body.reason, actor(who, body.officer), body.note)
         except ingest.NotFound as error:
             raise HTTPException(404, "sheet not found") from error
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"status": "WITHDRAWN"}
 
-    @router.post("/sheets/{barcode}/restore", dependencies=only("controller"))
-    async def restore(barcode: str, body: Restoration):
+    @router.post("/sheets/{barcode}/restore")
+    async def restore(barcode: str, body: Restoration, who: dict = the_controller):
         try:
-            return {"status": await ingest.restore(sessions, barcode, body.officer, body.note)}
+            return {"status": await ingest.restore(sessions, barcode, actor(who, body.officer), body.note)}
         except ingest.NotFound as error:
             raise HTTPException(404, "sheet not found") from error
         except ingest.Conflict as error:

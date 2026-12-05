@@ -46,7 +46,8 @@ def spec() -> dict:
             "title": "ParikshaHub",
             "version": "1.0",
             "description": "All paths go through the gateway (the web app serves it under /api). "
-            "Staff calls send x-staff-token: a session from /auth/login or the machine token. "
+            "Staff calls send x-staff-token: a session from /auth/login (staff email and password) "
+            "or the machine token. "
             "Candidate calls send x-applicant-token; account calls send x-account-token. "
             "Gateway and hub specific headers: "
             "x-signature (payment callback), x-sha256 (sheet upload, raw body).",

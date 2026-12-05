@@ -44,6 +44,8 @@ A platform that takes a government recruitment exam from application to final se
 | Solution, events, API and operations documents | Done |
 | Result page without sign-in, for result day | Done |
 | Applicant accounts by email, with a four-step application | Done |
+| Payment and admit card messages by phone and mail, shown in the account | Done |
+| Staff email logins; controller's applicant list | Done |
 | Sheets accepted only for paid candidates; absent, lost or unreadable sheets can be left out | Done; attendance records not built |
 | Scenario 3 (a centre cancels): seats and cards of everyone else kept | Done: automated test and scenario runner |
 | Server settings: refuses published secrets, fault switches off | Done |
@@ -206,7 +208,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk`, `ingest.sheet`, `exam.intake`, `scoring.batch`, `scoring.merit`, `results.intake`, `notify.intake` and `notify.results` (see `broker.py`).
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk`, `ingest.sheet`, `exam.intake`, `scoring.batch`, `scoring.merit`, `results.intake`, `notify.intake`, `notify.results` and `notify.cards` (see `broker.py`).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -311,7 +313,7 @@ An admit card appears only after the controller runs seat allocation, activates 
 
 ## Seat allocation
 
-Controller screen: http://127.0.0.1:5173/allocation. Sign in as `controller` first. Load the demo centres, run the allocation, then activate the run.
+Controller screen: http://127.0.0.1:5173/allocation. Sign in as `controller@parikshahub.test` first. Load the demo centres, run the allocation, then activate the run.
 
 Rules (the ordering within groups and the fallback are our assumptions):
 
@@ -342,13 +344,14 @@ Scale the worker with `--scale allocation-worker=2`; separate runs then proceed 
 
 ## Admit cards
 
-After activating a run, press **Release admit cards** on the controller screen. A paid candidate then downloads the card from the application page. The card's QR code opens `/verify`, which checks it live.
+After activating a run, press **Release admit cards** on the controller screen. Each candidate is told that the card is ready and downloads it from their account. The card's QR code opens `/verify`, which checks it live.
 
 - Cards are queued in batches of 100. Each batch is one transaction taken by one worker (two run by default).
 - If a worker dies, its batch is delivered again and the files are written again under the same names. Finished batches are untouched.
 - The database allows one live card per candidate and one card per version.
 - Activating a new allocation withdraws only the cards whose centre, shift or seat changed; their holders are told once, and new cards get the next version.
 - The QR code holds a signed card ID and nothing about the person.
+- The card prints the exam date, reporting time and start of the shift. The dates are made up (`app/shared/schedule.py`): shift 1 on 16 January 2027 at 10:00, shift 2 at 14:30, shift 3 on 17 January at 10:00; report one hour before.
 - Files are kept in the S3 store; the service checks each file's hash before sending it.
 
 Scale the workers:
@@ -373,7 +376,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 | `POST /exam/sheets/{barcode}/withdraw`, `…/restore` | Controller: leave a sheet out, or put it back |
 
 - A manifest naming anyone who is not a paid candidate is refused as a whole, and the barcodes are listed. The check does not yet compare the seat or shift.
-- A missing or unreadable sheet blocks scoring until the controller leaves it out (`ABSENT`, `LOST` or `UNREADABLE`) with a name and note. If it then arrives it is refused and raises an alert; the controller can put it back, and a new key is needed to include it.
+- A missing or unreadable sheet blocks scoring until the controller leaves it out (`ABSENT`, `LOST` or `UNREADABLE`) with a note; it is recorded under the controller's sign-in. If it then arrives it is refused and raises an alert; the controller can put it back, and a new key is needed to include it.
 - A damaged file is refused; a repeated file changes nothing.
 - After a broken connection the hub asks what is missing and sends only that.
 - A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
@@ -382,17 +385,39 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 
 ## Sign-in and demo logins
 
-Staff sign in at `/staff`. The gateway returns a signed session (8 hours) naming the role; every service checks it. Candidates sign in with their registration number (below).
+Staff sign in at `/staff` with an email address and password given to them. There is no staff sign-up. The gateway returns a signed session (8 hours) naming the person and role; every service checks it. Sheet reviews and withdrawals are recorded under that name. Applicants use their own accounts (below).
 
-| Username | Local password | Can |
+| Email | Local password | Can |
 |---|---|---|
-| `controller` | `local_controller` | Centres, allocation, admit cards, publication, notification state |
-| `expert` | `local_expert` | Publish answer keys |
-| `scanning` | `local_scanning` | Sheet uploads and manual review |
-| `finance` | `local_finance` | Payments, refunds, unsettled orders |
-| `department` | `local_department` | Selection list of the Revenue department only |
+| `controller@parikshahub.test` | `local_controller` | Applicant list, centres, allocation, admit cards, publication, notification state |
+| `expert@parikshahub.test` | `local_expert` | Publish answer keys |
+| `scanning@parikshahub.test` | `local_scanning` | Sheet uploads and manual review |
+| `finance@parikshahub.test` | `local_finance` | Payments, refunds, unsettled orders |
+| `department@parikshahub.test` | `local_department` | Selection list of the Revenue department only |
 
-These passwords exist only for local runs. A server sets `PASSWORD_*`, `SESSION_SECRET` and `STAFF_TOKEN` (machine access for the scenario runner) in `.env`. There is one account per role, no lockout and no audit of staff actions.
+These addresses and passwords exist only for local runs. A server sets `STAFF_DOMAIN`, `PASSWORD_*`, `SESSION_SECRET` and `STAFF_TOKEN` (machine access for the scenario runner) in `.env`. There is one login per role, no lockout and no log of staff actions.
+
+The controller's screen lists applicants fifty at a time, with search and a fee filter: paid or not, seat, admit card, and whether the "card is ready" message went out.
+
+| Request (through the gateway) | Who | Purpose |
+|---|---|---|
+| `GET /registration/staff/applicants` | controller | One page of applicants |
+| `POST /allocation/cards/status` | controller | Seat and card of up to 100 applicants |
+| `POST /notify/notices/status` | controller | Their card messages |
+
+## Messages to applicants
+
+| When | Message |
+|---|---|
+| Fee captured | Fee received |
+| Admit card generated (each new version) | Your admit card is ready |
+| A new allocation changes a seat | Your seat has changed; the old card is not valid |
+| Result released | Your result is available |
+
+- Each goes once to the phone (WhatsApp first, SMS if no receipt) and once by mail. Locally both are simulated: the vendor in `messaging`, mail at http://127.0.0.1:8025.
+- A mail server gives no receipt, so a mail that may have gone is not sent again.
+- A message waits until the notify service has heard how to reach the candidate.
+- The account page lists them (`GET /notify/messages/mine/{id}` with `x-applicant-token`).
 
 ## Scoring, publication and notices
 
@@ -517,8 +542,8 @@ The web server sends `/api/results/results/…` straight to the results service,
 ## Known limitations
 
 - Candidates whose fee settles after a run need a new run, activation and release. Closing a centre cannot be undone except by saving the centre again. Seat notices say only that the seat changed.
-- Staff screens are basic: one account per role, one fixed department account, no audit of staff actions.
-- Admit cards have an empty photograph box; photo upload is not built. Exam dates are not printed.
+- Staff screens are basic: one login per role, one fixed department login, no log of staff actions beyond sheet decisions.
+- Admit cards have an empty photograph box; photo upload is not built. Exam dates are fixed and made up.
 - Candidates recorded before this change have no name on their card and cannot download it.
 - There is no separate urgent queue for single replacement cards yet.
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.

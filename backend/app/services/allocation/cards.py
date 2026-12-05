@@ -124,7 +124,14 @@ def make_batch_handler(
                 session,
                 "AdmitCardsIssued",
                 str(run_id),
-                {"run_id": str(run_id), "batch": batch, "count": len(rows)},
+                {
+                    "run_id": str(run_id),
+                    "batch": batch,
+                    "count": len(rows),
+                    "cards": [
+                        {"applicant_id": str(row.applicant_id), "version": row.version} for row, _, _ in rows
+                    ],
+                },
             )
 
     return handle
@@ -141,6 +148,29 @@ async def stage(sessions: Sessions, applicant_id: UUID, card: AdmitCard | None) 
             .where(Run.status == "ACTIVE", Assignment.applicant_id == applicant_id)
         )
     return "AWAITING_RELEASE" if seated else "AWAITING_ALLOCATION"
+
+
+async def statuses(sessions: Sessions, applicant_ids: list[UUID]) -> dict:
+    """Seat in the active run and live card of each, for the controller's list."""
+    found = {str(i): {"seat": None, "card": None} for i in applicant_ids}
+    async with sessions() as session:
+        seats = await session.scalars(
+            select(Assignment)
+            .join(Run, Run.id == Assignment.run_id)
+            .where(Run.status == "ACTIVE", Assignment.applicant_id.in_(applicant_ids))
+        )
+        for seat in seats:
+            found[str(seat.applicant_id)]["seat"] = {
+                "centre_id": seat.centre_id,
+                "shift": seat.shift,
+                "seat_no": seat.seat_no,
+            }
+        live = await session.scalars(
+            select(AdmitCard).where(AdmitCard.applicant_id.in_(applicant_ids), AdmitCard.status.in_(LIVE))
+        )
+        for card in live:
+            found[str(card.applicant_id)]["card"] = card.status
+    return found
 
 
 async def progress(sessions: Sessions) -> dict:

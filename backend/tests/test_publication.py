@@ -6,11 +6,12 @@ import pytest
 from sqlalchemy import select
 
 from app.services.notify import delivery
-from app.services.notify.models import Notification
+from app.services.notify.models import Contact, Notification
 from app.services.results import publication
 from app.shared.consumer import handle_once
 from app.shared.events import Event
 from app.shared.lookup import lookup_hash
+from app.shared.mail import MailUnavailable
 from app.shared.models import OutboxEvent
 from app.shared.posts import POSTS
 from tests.test_payments import FakeClock
@@ -106,10 +107,31 @@ class LossyVendor:
         return (channel, message_id) in self.sends and channel not in self.lose
 
 
+async def known(sessions, ids, email=""):
+    """FeeSettled has arrived for these people, so they can be reached."""
+    async with sessions.begin() as session:
+        session.add_all(Contact(applicant_id=i, mobile="9000000001", email=email) for i in ids)
+
+
+def phone_rows(rows):
+    return [r for r in rows if r.channel != delivery.MAIL]
+
+
+class Mailbox:
+    def __init__(self, down=False):
+        self.down, self.sent = down, []
+
+    async def send(self, to, subject, text):
+        self.sent.append((to, subject, text))
+        if self.down:
+            raise MailUnavailable("off")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("lose", [(), ("whatsapp",), ("whatsapp", "sms")])
 async def test_each_channel_is_used_at_most_once_and_silence_moves_to_the_other(sessions, lose):
     clock, vendor = FakeClock(), LossyVendor(lose)
+    await known(sessions, APPLICANTS)
     notice = event("ResultPublished", {"revision": 1, "applicant_ids": [str(i) for i in APPLICANTS]})
     for consumer in ("n", "n", "other"):  # redelivered, and handled twice
         await handle_once(sessions, consumer, notice, delivery.queue_notices)
@@ -128,6 +150,7 @@ async def test_each_channel_is_used_at_most_once_and_silence_moves_to_the_other(
 @pytest.mark.integration
 async def test_a_replaced_card_is_notified_once_and_is_not_confused_with_a_result(sessions):
     clock, vendor = FakeClock(), LossyVendor(())
+    await known(sessions, APPLICANTS[:1])
     replaced = event("AdmitCardsReplaced", {"cards": [{"applicant_id": str(APPLICANTS[0]), "version": 1}]})
     result = event("ResultPublished", {"revision": 1, "applicant_ids": [str(APPLICANTS[0])]})
     for consumer in ("cards", "cards", "again"):
@@ -139,7 +162,60 @@ async def test_a_replaced_card_is_notified_once_and_is_not_confused_with_a_resul
         await delivery.check_once(sessions, clock, vendor)
     assert len(vendor.sends) == len(set(vendor.sends)) == 2
     async with sessions() as session:
-        assert sorted(r.kind for r in await session.scalars(select(Notification))) == ["card", "result"]
+        rows = phone_rows(await session.scalars(select(Notification)))
+        assert sorted(r.kind for r in rows) == ["card", "result"]
+
+
+@pytest.mark.integration
+async def test_payment_and_card_release_reach_the_candidate_once_by_phone_and_mail(sessions):
+    clock, vendor, mail = FakeClock(), LossyVendor(()), Mailbox()
+    who = APPLICANTS[0]
+    released = event("AdmitCardsIssued", {"cards": [{"applicant_id": str(who), "version": 1}]})
+    await handle_once(sessions, "cards", released, delivery.queue_card_notices)
+    # The card news overtook the payment news: nothing is sent to an unknown address.
+    assert await delivery.send_once(sessions, clock, vendor) == 0
+    assert await delivery.mail_once(sessions, clock, mail) == 0
+
+    key = sha256(TOKEN.encode()).hexdigest()
+    paid = event(
+        "FeeSettled",
+        {"applicant_id": str(who), "mobile": "9000000001", "email": "a@example.com", "token_hash": key},
+    )
+    for consumer in ("intake", "intake", "again"):
+        await handle_once(sessions, consumer, paid, delivery.record_contact)
+    await handle_once(sessions, "cards-again", released, delivery.queue_card_notices)
+    for _ in range(3):
+        clock.advance(minutes=1)
+        await delivery.send_once(sessions, clock, vendor)
+        await delivery.mail_once(sessions, clock, mail)
+        await delivery.check_once(sessions, clock, vendor)
+    assert len(vendor.sends) == len(set(vendor.sends)) == 2
+    assert sorted(subject for _, subject, _ in mail.sent) == ["Fee received", "Your admit card is ready"]
+    assert {to for to, _, _ in mail.sent} == {"a@example.com"}
+
+    messages = await delivery.own_messages(sessions, who, key)
+    assert sorted(m["kind"] for m in messages) == ["paid", "released"]
+    assert all(m["channels"] == {"mail": "MAILED", "whatsapp": "DELIVERED"} for m in messages)
+    assert await delivery.own_messages(sessions, who, sha256(b"guess").hexdigest()) is None
+    assert await delivery.own_messages(sessions, APPLICANTS[1], key) is None
+    told = await delivery.statuses(sessions, [who, APPLICANTS[1]])
+    assert told[str(who)] == {"mail": "MAILED", "whatsapp": "DELIVERED"} and told[str(APPLICANTS[1])] == {}
+
+
+@pytest.mark.integration
+async def test_a_mail_that_may_have_gone_is_not_sent_again(sessions):
+    clock, mail = FakeClock(), Mailbox(down=True)
+    await known(sessions, APPLICANTS[:1], email="a@example.com")
+    await known(sessions, APPLICANTS[1:2])  # no address
+    result = event("ResultPublished", {"revision": 1, "applicant_ids": [str(i) for i in APPLICANTS[:2]]})
+    await handle_once(sessions, "results", result, delivery.queue_notices)
+    for _ in range(3):
+        clock.advance(minutes=1)
+        await delivery.mail_once(sessions, clock, mail)
+    assert len(mail.sent) == 1
+    async with sessions() as session:
+        rows = await session.scalars(select(Notification).where(Notification.channel == delivery.MAIL))
+        assert sorted(r.status for r in rows) == ["NO_ADDRESS", "UNCONFIRMED"]
 
 
 @pytest.mark.integration

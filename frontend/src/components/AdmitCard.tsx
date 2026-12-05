@@ -32,6 +32,9 @@ export function AdmitCard({ who }: { who: Credentials }) {
             <strong>{card.district}</strong>, centre {card.centre_id}, shift {card.shift}, seat {card.seat_no}
             {card.version! > 1 && ` (replacement, version ${card.version})`}
           </p>
+          <p>
+            Exam on <strong>{card.exam_date}</strong>, starts {card.start_time}. Report by <strong>{card.reporting_time}</strong>.
+          </p>
           <button onClick={() => downloadCard(who).catch((e: Error) => setError(e.message))}>
             Download admit card (PDF)
           </button>
