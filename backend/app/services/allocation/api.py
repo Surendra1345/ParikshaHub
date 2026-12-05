@@ -48,6 +48,15 @@ def build_router(sessions: runs.Sessions, token: str) -> APIRouter:
         await runs.save_centres(sessions, demo_centres(body.seed, body.count))
         return {"saved": body.count}
 
+    @router.post("/centres/{centre_id}/close")
+    async def close(centre_id: str):
+        """Then run, activate and release: only the people seated there get new cards."""
+        try:
+            await runs.close_centre(sessions, centre_id)
+        except runs.NotFound as error:
+            raise HTTPException(404, "centre not found") from error
+        return {"closed": centre_id}
+
     @router.post("/runs", status_code=202)
     async def start():
         return {"run_id": await runs.request_run(sessions)}

@@ -43,7 +43,8 @@ async def record_candidate(session: AsyncSession, event: Event) -> None:
 
 
 async def _unready(session: AsyncSession) -> int:
-    return await session.scalar(select(func.count()).select_from(Sheet).where(Sheet.status != "READ"))
+    waiting = Sheet.status.not_in(("READ", "WITHDRAWN"))
+    return await session.scalar(select(func.count()).select_from(Sheet).where(waiting))
 
 
 async def publish_key(sessions: Sessions, answers: list[str], reason: str) -> int:
@@ -53,7 +54,8 @@ async def publish_key(sessions: Sessions, answers: list[str], reason: str) -> in
         waiting = await _unready(session)
         if waiting:
             raise Conflict(f"{waiting} declared sheets are not read yet")
-        barcodes = list(await session.scalars(select(Sheet.barcode).order_by(Sheet.barcode)))
+        read = Sheet.status == "READ"
+        barcodes = list(await session.scalars(select(Sheet.barcode).where(read).order_by(Sheet.barcode)))
         if not barcodes:
             raise Conflict("there are no sheets to score")
         version = 1 + await session.scalar(select(func.coalesce(func.max(AnswerKey.version), 0)))
@@ -206,7 +208,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
         latest = await session.scalar(select(func.max(AnswerKey.version)))
         if revision.key_version != latest:
             raise Conflict("a newer answer key exists")
-        sheets = await session.scalar(select(func.count()).select_from(Sheet))
+        sheets = await session.scalar(select(func.count()).select_from(Sheet).where(Sheet.status == "READ"))
         if await _unready(session) or sheets != revision.candidates:
             raise Conflict("not every declared sheet is scored in this revision")
         revision.release_at = release_at

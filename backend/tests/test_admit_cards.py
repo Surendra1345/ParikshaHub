@@ -1,4 +1,5 @@
 import hashlib
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -52,6 +53,33 @@ def test_the_check_refuses_a_forged_code_before_looking_anything_up():
     app.include_router(build_card_router(None, None, "secret"))
     answer = TestClient(app).get("/cards/verify", params={"card": "0" * 32, "sig": "nonsense"})
     assert answer.json()["valid"] is False
+
+
+@pytest.mark.integration
+async def test_scenario_3_a_closed_centre_replaces_only_its_own_cards(sessions):
+    await activated(sessions, 120)
+    await cards.generate(sessions)
+    handler = cards.make_batch_handler(MemoryStorage(), "http://x", "s")
+    for event in await batch_events(sessions):
+        await deliver(sessions, event, handler, "cards")
+    async with sessions() as session:
+        before = {r.applicant_id: r for r in await session.scalars(select(AdmitCard))}
+    closed = Counter(r.centre_id for r in before.values()).most_common(1)[0][0]
+    there = {a for a, r in before.items() if r.centre_id == closed}
+
+    await runs.close_centre(sessions, closed)
+    run, _ = await run_once(sessions)
+    await runs.activate(sessions, run.id)
+    async with sessions() as session:
+        rows = (await session.scalars(select(AdmitCard))).all()
+        told = (
+            await session.scalars(select(OutboxEvent).where(OutboxEvent.type == "AdmitCardsReplaced"))
+        ).all()
+    assert {r.applicant_id for r in rows if r.status == "REVOKED"} == there
+    kept = {r.applicant_id: (r.id, r.run_id) for r in rows if r.status == "ISSUED"}
+    assert kept == {a: (r.id, run.id) for a, r in before.items() if a not in there}
+    assert sorted(c["applicant_id"] for e in told for c in e.payload["cards"]) == sorted(map(str, there))
+    assert (await cards.generate(sessions))["queued"] == len(there)
 
 
 async def activated(sessions, count):
@@ -119,7 +147,7 @@ async def test_scenario_4_a_worker_killed_halfway_leaves_no_gaps_or_duplicates(s
 
 
 @pytest.mark.integration
-async def test_a_new_allocation_revokes_old_cards_and_issues_new_versions(sessions):
+async def test_an_identical_new_allocation_keeps_every_card_and_a_changed_seat_gets_a_new_version(sessions):
     await activated(sessions, 20)
     await cards.generate(sessions)
     handler = cards.make_batch_handler(MemoryStorage(), "http://x", "s")
@@ -128,9 +156,17 @@ async def test_a_new_allocation_revokes_old_cards_and_issues_new_versions(sessio
 
     second, _ = await run_once(sessions)
     await runs.activate(sessions, second.id)
-    assert await cards_by_status(sessions) == {"REVOKED": 20}
+    assert await cards_by_status(sessions) == {"ISSUED": 20}
+    assert (await cards.generate(sessions))["queued"] == 0
+
+    async with sessions() as session:
+        closed = await session.scalar(select(AdmitCard.centre_id).limit(1))
+    await runs.close_centre(sessions, closed)
+    third, _ = await run_once(sessions)
+    await runs.activate(sessions, third.id)
+    moved = (await cards_by_status(sessions))["REVOKED"]
+    assert moved > 0
     await cards.generate(sessions)
-    assert await cards_by_status(sessions) == {"REVOKED": 20, "QUEUED": 20}
     async with sessions() as session:
         versions = set(await session.scalars(select(AdmitCard.version).where(AdmitCard.status == "QUEUED")))
     assert versions == {2}

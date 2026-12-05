@@ -3,12 +3,12 @@
 Order: candidates with accessibility needs first, then everyone else; within each group by
 application time, then ID. Each candidate gets the first preferred district with a suitable
 seat, in the least filled centre and shift there. If all three are full, the nearest other
-district in the fixed list is used.
+district in the fixed list is used. Seats already in force are kept where they still work.
 """
 
 import hashlib
 import heapq
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -55,7 +55,7 @@ class Unseated:
 class _Slot:
     """One centre in one shift."""
 
-    __slots__ = ("centre", "shift", "accessible_used", "regular_used", "scribes")
+    __slots__ = ("centre", "shift", "accessible_used", "regular_used", "scribes", "kept", "cursor")
 
     def __init__(self, centre: Centre, shift: int) -> None:
         self.centre = centre
@@ -63,6 +63,32 @@ class _Slot:
         self.accessible_used = 0
         self.regular_used = 0
         self.scribes = 0
+        self.kept: set[int] = set()  # seat numbers already held by someone who stays
+        self.cursor = [1, centre.wheelchair_seats + 1]  # next accessible and next regular number
+
+    def _free(self, area: int) -> int:
+        while self.cursor[area] in self.kept:
+            self.cursor[area] += 1
+        number = self.cursor[area]
+        self.cursor[area] += 1
+        return number
+
+    def keep(self, candidate: Candidate, seat_no: int) -> bool:
+        """Leaves a candidate where they are, if that seat still exists and still suits them."""
+        accessible = self.centre.wheelchair_seats
+        if seat_no > self.centre.capacity or seat_no in self.kept:
+            return False
+        if candidate.wheelchair and seat_no > accessible:
+            return False
+        if candidate.scribe and self.scribes >= self.centre.scribe_places:
+            return False
+        self.kept.add(seat_no)
+        if seat_no <= accessible:
+            self.accessible_used += 1
+        else:
+            self.regular_used += 1
+        self.scribes += candidate.scribe
+        return True
 
     @property
     def used(self) -> int:
@@ -83,10 +109,10 @@ class _Slot:
         # Ordinary candidates leave the accessible seats until nothing else is free.
         if not candidate.wheelchair and self.regular_used < self.centre.capacity - accessible:
             self.regular_used += 1
-            seat_no = accessible + self.regular_used
+            seat_no = self._free(1)
         else:
             self.accessible_used += 1
-            seat_no = self.accessible_used
+            seat_no = self._free(0)
         self.scribes += candidate.scribe
         return Seat(candidate.id, self.centre.id, self.shift, seat_no, preference)
 
@@ -107,7 +133,10 @@ def district_order(preferences: tuple[str, ...]) -> list[str]:
     return wanted + sorted((name for name in DISTRICTS if name not in wanted), key=distance)
 
 
-def allocate(centres: Iterable[Centre], candidates: Iterable[Candidate]) -> tuple[list[Seat], list[Unseated]]:
+def allocate(
+    centres: Iterable[Centre], candidates: Iterable[Candidate], held: Mapping[str, Seat] | None = None
+) -> tuple[list[Seat], list[Unseated]]:
+    """`held` is the seating in force. Whoever can stay does, so only those who must move are moved."""
     slots: dict[str, list[_Slot]] = {name: [] for name in DISTRICTS}
     for centre in sorted(centres, key=lambda c: c.id):
         if centre.capacity > 0:
@@ -116,10 +145,25 @@ def allocate(centres: Iterable[Centre], candidates: Iterable[Candidate]) -> tupl
     ordered = sorted(candidates, key=lambda c: (not (c.wheelchair or c.scribe), c.applied_at, c.id))
     seats: list[Seat] = []
     unseated: list[Unseated] = []
+    staying: set[str] = set()
+    if held:
+        by_place = {(s.centre.id, s.shift): s for group in slots.values() for s in group}
+        for candidate in ordered:
+            seat = held.get(candidate.id)
+            slot = by_place.get((seat.centre_id, seat.shift)) if seat else None
+            if slot is None or not slot.keep(candidate, seat.seat_no):
+                continue
+            wanted = candidate.preferences
+            district = slot.centre.district
+            preference = wanted.index(district) + 1 if district in wanted else 0
+            seats.append(Seat(candidate.id, slot.centre.id, slot.shift, seat.seat_no, preference))
+            staying.add(candidate.id)
     orders: dict[tuple[str, ...], list[str]] = {}
     heaps: dict[str, list] | None = None
 
     for candidate in ordered:
+        if candidate.id in staying:
+            continue
         order = orders.get(candidate.preferences)
         if order is None:
             order = orders[candidate.preferences] = district_order(candidate.preferences)
@@ -160,7 +204,9 @@ def _digest(lines: Sequence[str]) -> str:
     return digest.hexdigest()
 
 
-def input_hash(centres: Iterable[Centre], candidates: Iterable[Candidate]) -> str:
+def input_hash(
+    centres: Iterable[Centre], candidates: Iterable[Candidate], held: Mapping[str, Seat] | None = None
+) -> str:
     rows = [
         f"C|{c.id}|{c.district}|{c.capacity}|{c.wheelchair_seats}|{c.scribe_places}"
         for c in sorted(centres, key=lambda c: c.id)
@@ -169,6 +215,7 @@ def input_hash(centres: Iterable[Centre], candidates: Iterable[Candidate]) -> st
         f"A|{c.id}|{c.applied_at.timestamp():.6f}|{','.join(c.preferences)}|{c.wheelchair:d}{c.scribe:d}"
         for c in sorted(candidates, key=lambda c: c.id)
     ]
+    rows += [f"K|{key}|{s.centre_id}|{s.shift}|{s.seat_no}" for key, s in sorted((held or {}).items())]
     return _digest(rows)
 
 

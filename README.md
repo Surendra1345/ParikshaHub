@@ -13,7 +13,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**The path from application to published result works, including all five minimum scenarios (1, 2, 4, 7 and 10).** This section is updated with every change.
+**The path from application to published result works, including all five minimum scenarios (1, 2, 4, 7 and 10) and scenario 3.** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -43,6 +43,8 @@ A platform that takes a government recruitment exam from application to final se
 | Load test of result lookups | Done; target not yet shown, see operations |
 | Solution, events, API and operations documents | Done |
 | Result page without sign-in, for result day | Done |
+| Sheets accepted only for paid candidates; absent, lost or unreadable sheets can be left out | Done; attendance records not built |
+| Scenario 3 (a centre cancels): seats and cards of everyone else kept | Done: automated test and scenario runner |
 | Server settings: refuses published secrets, fault switches off | Done |
 | Live URL and video | Not available yet |
 
@@ -126,7 +128,7 @@ parikshahub/
 │   │   ├── test_messaging.py       crashes, duplicates, retries, dead letters
 │   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
 │   │   ├── test_application_form.py  what an application must contain
-│   │   ├── test_allocation.py      scenario 2 and the seat rules on random inputs
+│   │   ├── test_allocation.py      scenario 2, seat rules and keeping seats, on random inputs
 │   │   ├── test_admit_cards.py     scenario 4, card replacement, QR signatures
 │   │   ├── test_ingest.py          scenario 7 and invariant 4 on random uploads
 │   │   ├── test_scoring.py         scenario 10, marking and merit rules
@@ -312,6 +314,7 @@ Rules (the ordering within groups and the fallback are our assumptions):
 3. If all three are full, the nearest other district in the fixed district list is used and the seat is marked as outside the preferences.
 4. A wheelchair user is only ever given an accessible seat. Scribes do not use a seat, but each centre and shift has limited scribe places.
 5. If anyone cannot be seated, the run is `INCOMPLETE` and cannot be activated.
+6. A new run keeps every seat of the active run that still exists and still suits the candidate. So late payers are added without moving others, and closing a centre (`POST /allocation/centres/{id}/close`, or the controller screen) moves only the people seated there.
 
 Safety:
 
@@ -338,7 +341,7 @@ After activating a run, press **Release admit cards** on the controller screen. 
 - Cards are queued in batches of 100. Each batch is one transaction taken by one worker (two run by default).
 - If a worker dies, its batch is delivered again and the files are written again under the same names. Finished batches are untouched.
 - The database allows one live card per candidate and one card per version.
-- Activating a different allocation withdraws every earlier card at once; new cards get the next version.
+- Activating a new allocation withdraws only the cards whose centre, shift or seat changed; their holders are told once, and new cards get the next version.
 - The QR code holds a signed card ID and nothing about the person.
 - Files are kept in the S3 store; the service checks each file's hash before sending it.
 
@@ -360,7 +363,11 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 | `POST /exam/sheets/{barcode}/image` | Send one file (`x-sha256`) |
 | `GET /exam/batches/{id}` | What is missing, needs a new scan, or waits for review |
 | `POST /exam/sheets/{barcode}/review` | A person enters the answers of a doubtful sheet |
+| `GET /exam/outstanding` | Sheets holding up scoring, and those left out |
+| `POST /exam/sheets/{barcode}/withdraw`, `…/restore` | Controller: leave a sheet out, or put it back |
 
+- A manifest naming anyone who is not a paid candidate is refused as a whole, and the barcodes are listed. The check does not yet compare the seat or shift.
+- A missing or unreadable sheet blocks scoring until the controller leaves it out (`ABSENT`, `LOST` or `UNREADABLE`) with a name and note. If it then arrives it is refused and raises an alert; the controller can put it back, and a new key is needed to include it.
 - A damaged file is refused; a repeated file changes nothing.
 - After a broken connection the hub asks what is missing and sends only that.
 - A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
@@ -400,7 +407,7 @@ Rules:
 - Normalised = (raw − shift mean) / shift deviation × overall deviation + overall mean, rounded half up to 2 places. Population deviation; absentees excluded; a shift with no spread gets the overall mean. These choices are assumptions.
 - Ties: fewer wrong answers, then earlier date of birth, then ID. Posts are filled down the merit list by preference.
 - Each score names the image hash and key version; each revision stores the statistics used.
-- A revision can be published only if it uses the latest key and every declared sheet is scored. Nothing is visible before the release time or until all its rows have arrived. A correction is a new numbered revision with a reason.
+- A revision can be published only if it uses the latest key and every declared sheet that has not been left out is scored. Nothing is visible before the release time or until all its rows have arrived. A correction is a new numbered revision with a reason.
 - Results keeps its own copy, so lookups do not depend on scoring.
 - Each candidate gets at most one message per channel and revision. A message is marked before the vendor is called; without a receipt the other channel is tried; if both fail the candidate is listed for follow-up.
 
@@ -416,6 +423,7 @@ docker compose run --rm --build scenario 1 --seed 42
 |---|---|---|
 | 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes locally |
 | 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
+| 3 | A centre cancels: only its candidates move, old cards refused, new ones issued, told once | Passes locally |
 | 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
 | 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
 | 10 | Revised key changes 3 answers and drops 1, scoring workers killed | Passes locally |
@@ -502,7 +510,7 @@ The web server sends `/api/results/results/…` straight to the results service,
 
 ## Known limitations
 
-- Candidates whose fee settles after a run need a new run, which moves others too. Adding only the newcomers, and centre cancellation, are not built.
+- Candidates whose fee settles after a run need a new run, activation and release. Closing a centre cannot be undone except by saving the centre again. Seat notices say only that the seat changed.
 - Staff screens are basic: one account per role, one fixed department account, no audit of staff actions.
 - Admit cards have an empty photograph box; photo upload is not built. Exam dates are not printed.
 - Candidates recorded before this change have no name on their card and cannot download it.

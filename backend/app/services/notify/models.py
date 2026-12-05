@@ -17,7 +17,8 @@ class Contact(NotifyBase):
 
 
 class Notification(NotifyBase):
-    """Invariant 9: the key allows one message per candidate, revision and channel."""
+    """Invariant 9: the key allows one message per candidate, subject and channel. The subject is a
+    result revision, or the version of an admit card that stopped counting."""
 
     __tablename__ = "notification"
     __table_args__ = (
@@ -27,6 +28,7 @@ class Notification(NotifyBase):
     )
 
     applicant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(primary_key=True, default="result")  # result | card
     revision: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     channel: Mapped[str] = mapped_column(primary_key=True)
     status: Mapped[str]  # PENDING | SENDING | SENT | DELIVERED | UNCONFIRMED

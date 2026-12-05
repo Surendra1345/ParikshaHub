@@ -126,6 +126,23 @@ async def test_each_channel_is_used_at_most_once_and_silence_moves_to_the_other(
 
 
 @pytest.mark.integration
+async def test_a_replaced_card_is_notified_once_and_is_not_confused_with_a_result(sessions):
+    clock, vendor = FakeClock(), LossyVendor(())
+    replaced = event("AdmitCardsReplaced", {"cards": [{"applicant_id": str(APPLICANTS[0]), "version": 1}]})
+    result = event("ResultPublished", {"revision": 1, "applicant_ids": [str(APPLICANTS[0])]})
+    for consumer in ("cards", "cards", "again"):
+        await handle_once(sessions, consumer, replaced, delivery.queue_card_notices)
+    await handle_once(sessions, "results", result, delivery.queue_notices)
+    for _ in range(3):
+        await delivery.send_once(sessions, clock, vendor)
+        clock.advance(minutes=1)
+        await delivery.check_once(sessions, clock, vendor)
+    assert len(vendor.sends) == len(set(vendor.sends)) == 2
+    async with sessions() as session:
+        assert sorted(r.kind for r in await session.scalars(select(Notification))) == ["card", "result"]
+
+
+@pytest.mark.integration
 async def test_a_department_sees_only_visible_selections_for_its_own_posts(sessions):
     clock = FakeClock()
     mine = next(p.code for p in POSTS if p.department == "Revenue")

@@ -114,6 +114,40 @@ def test_invariants_2_and_3_on_random_inputs(seed):
     assert output_hash(allocate(shuffled_centres, shuffled_people)[0]) == output_hash(seats)
 
 
+@pytest.mark.parametrize("seed", range(150))
+def test_only_those_who_must_move_are_moved(seed):
+    rng = random.Random(seed)
+    districts = DISTRICTS[:4]
+    centres = []
+    for i in range(rng.randrange(2, 7)):
+        size = rng.randrange(1, 10)
+        centres.append(
+            Centre(f"C{i}", rng.choice(districts), size, rng.randrange(size + 1), rng.randrange(3))
+        )
+    people = [
+        candidate(
+            f"p{i:03d}",
+            minute=rng.randrange(10),
+            preferences=tuple(rng.sample(districts, 3)),
+            wheelchair=rng.random() < 0.15,
+            scribe=rng.random() < 0.15,
+        )
+        for i in range(rng.randrange(1, 90))
+    ]
+    first = {s.candidate_id: s for s in allocate(centres, people)[0]}
+    assert {s.candidate_id: s for s in allocate(centres, people, first)[0]} == first
+
+    closed = rng.choice(centres).id
+    left = [Centre(c.id, c.district, 0, 0, 0) if c.id == closed else c for c in centres]
+    late = people + [candidate("late", minute=99)]
+    seats, unseated = allocate(left, late, first)
+    assert_rules(left, late, seats, unseated)
+    second = {s.candidate_id: s for s in seats}
+    for name, seat in first.items():
+        if seat.centre_id != closed:
+            assert second[name] == seat
+
+
 def test_demo_centres_match_the_brief():
     centres = demo_centres(7)
     assert len(centres) == 450

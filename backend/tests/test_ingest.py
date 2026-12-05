@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.services.exam import ingest
-from app.services.exam.models import Sheet, UploadAttempt
+from app.services.exam.models import ExamCandidate, Sheet, SheetDecision, UploadAttempt
 from app.services.exam.sheet_image import CorruptImage, read
 from app.shared.consumer import handle_once
 from app.shared.events import Event
@@ -32,6 +32,20 @@ def test_faint_marks_wrong_barcodes_and_cut_files_are_noticed():
     for broken, barcode in ((image[:-1], "S-1"), (image, "S-2"), (b"junk", "S-1")):
         with pytest.raises(CorruptImage):
             read(broken, barcode)
+
+
+async def enrol(sessions, manifest):
+    """Puts the manifest's candidates on the roll, as their FeeSettled events would."""
+    async with sessions.begin() as session:
+        session.add_all(
+            ExamCandidate(applicant_id=e.applicant_id, date_of_birth="", post_preferences=[], token_hash="")
+            for e in manifest.sheets
+        )
+
+
+async def declare(sessions, manifest):
+    await enrol(sessions, manifest)
+    await ingest.declare(sessions, manifest)
 
 
 class Hub:
@@ -87,7 +101,7 @@ async def test_scenario_7_and_invariant_4_under_random_uploads(sessions, seed):
     rng = random.Random(seed)
     hub, storage = Hub(12, seed), MemoryStorage()
     manifest = hub.manifest()
-    await ingest.declare(sessions, manifest)
+    await declare(sessions, manifest)
     await ingest.declare(sessions, manifest)
 
     for _ in range(40):
@@ -126,7 +140,7 @@ async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions)
     storage = MemoryStorage()
     bad = draw("S-1", "A" * 100)[:-5]
     faint = draw("S-2", "-" * 100, faint=(3,))
-    await ingest.declare(
+    await declare(
         sessions,
         ingest.Manifest(
             batch_id="B-1",
@@ -151,6 +165,35 @@ async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions)
     async with sessions() as session:
         outcomes = list(await session.scalars(select(UploadAttempt.outcome)))
     assert outcomes == ["stored"] * 3
+
+
+@pytest.mark.integration
+async def test_a_sheet_for_someone_not_on_the_roll_is_refused_with_its_whole_manifest(sessions):
+    manifest = Hub(3).manifest()
+    await enrol(sessions, manifest.model_copy(update={"sheets": manifest.sheets[:2]}))
+    with pytest.raises(ingest.Conflict, match="1 sheets belong to nobody.*S-2"):
+        await ingest.declare(sessions, manifest)
+    assert await sheets(sessions) == {}
+
+
+@pytest.mark.integration
+async def test_a_withdrawn_sheet_is_flagged_if_it_arrives_and_can_be_restored(sessions):
+    hub, storage = Hub(2), MemoryStorage()
+    await declare(sessions, hub.manifest())
+    with pytest.raises(ingest.Conflict):
+        await ingest.withdraw(sessions, "S-0", "UNREADABLE", "Officer One")  # nothing arrived yet
+    await ingest.withdraw(sessions, "S-0", "ABSENT", "Officer One", "not at the centre")
+    await ingest.withdraw(sessions, "S-0", "ABSENT", "Officer One")  # pressed twice
+    listed = await ingest.outstanding(sessions)
+    assert (listed["count"], [w["reason"] for w in listed["withdrawn"]]) == (1, ["ABSENT"])
+    good = hub.files["S-0"]
+    with pytest.raises(ingest.Conflict):
+        await ingest.receive(sessions, storage, "S-0", digest(good), good)
+    assert await ingest.restore(sessions, "S-0", "Officer Two", "was present after all") == "EXPECTED"
+    assert await ingest.receive(sessions, storage, "S-0", digest(good), good) == "stored"
+    async with sessions() as session:
+        decisions = await session.scalars(select(SheetDecision.action).order_by(SheetDecision.id))
+        assert list(decisions) == ["WITHDRAWN", "RESTORED"]
 
 
 def test_the_review_answer_pattern_accepts_only_a_full_sheet():

@@ -70,6 +70,22 @@ export function Allocation() {
           <button disabled={busy || !data.runs.some((r) => r.status === "ACTIVE")} onClick={() => act("/cards/generate", {})}>
             Release admit cards
           </button>
+          <h2>A centre cannot be used</h2>
+          <form
+            className="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const id = String(new FormData(event.currentTarget).get("centre")).trim().toUpperCase();
+              if (window.confirm(`Close centre ${id}? Then run, activate and release to move its candidates.`))
+                act(`/centres/${encodeURIComponent(id)}/close`, {});
+            }}
+          >
+            <label>Centre code<input name="centre" required maxLength={20} placeholder="C001" /></label>
+            <button type="submit" className="secondary" disabled={busy}>Close centre</button>
+          </form>
+          <p className="muted">
+            A new run keeps everyone else in their seat. Only changed cards are withdrawn, and their holders are told.
+          </p>
           <h2>Recent runs</h2>
           <div className="table-scroll">
             <table>

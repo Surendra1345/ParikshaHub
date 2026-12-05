@@ -12,7 +12,7 @@ from app.shared.consumer import handle_once
 from app.shared.events import Event
 from app.shared.models import OutboxEvent
 from tests.test_admit_cards import MemoryStorage
-from tests.test_ingest import Hub, deliver_events, digest
+from tests.test_ingest import Hub, declare, deliver_events, digest
 
 
 def key_of(letter="A"):
@@ -52,7 +52,7 @@ def test_ties_go_to_fewer_wrong_then_the_older_candidate_and_posts_fill_in_order
 
 async def read_sheets(sessions, count=30):
     hub, storage = Hub(count), MemoryStorage()
-    await ingest.declare(sessions, hub.manifest())
+    await declare(sessions, hub.manifest())
     for barcode, content in hub.files.items():
         await ingest.receive(sessions, storage, barcode, digest(content), content)
     await deliver_events(sessions, storage)
@@ -146,9 +146,41 @@ async def test_scenario_10_a_revised_key_rescores_renormalises_and_explains(sess
 
 @pytest.mark.integration
 async def test_nothing_can_be_scored_or_published_while_a_sheet_is_outstanding(sessions):
-    await ingest.declare(sessions, Hub(2).manifest())
+    await declare(sessions, Hub(2).manifest())
     with pytest.raises(ingest.Conflict):
         await scoring.publish_key(sessions, key_of(), "provisional key")
+
+
+@pytest.mark.integration
+async def test_a_missing_sheet_stops_holding_up_the_rest_once_someone_withdraws_it(sessions):
+    hub, storage = Hub(5), MemoryStorage()
+    await declare(sessions, hub.manifest())
+    for barcode in sorted(hub.files)[1:]:
+        content = hub.files[barcode]
+        await ingest.receive(sessions, storage, barcode, digest(content), content)
+    await deliver_events(sessions, storage)
+    with pytest.raises(ingest.Conflict):
+        await scoring.publish_key(sessions, key_of(), "provisional key")
+
+    await ingest.withdraw(sessions, "S-0", "LOST", "Officer One")
+    await scoring.publish_key(sessions, key_of(), "provisional key")
+    await pump(sessions, handlers())
+    release = datetime(2027, 1, 1, tzinfo=UTC)
+    async with sessions() as session:
+        assert (await session.get_one(Revision, 1)).candidates == 4
+
+    # Found again: the old merit list is no longer complete and may not go out.
+    await ingest.restore(sessions, "S-0", "Officer One")
+    with pytest.raises(ingest.Conflict):
+        await scoring.publish_revision(sessions, 1, release)
+    content = hub.files["S-0"]
+    await ingest.receive(sessions, storage, "S-0", digest(content), content)
+    await deliver_events(sessions, storage)
+    with pytest.raises(ingest.Conflict):
+        await scoring.publish_revision(sessions, 1, release)
+    await scoring.publish_key(sessions, key_of(), "the found sheet is included")
+    await pump(sessions, handlers())
+    assert await scoring.publish_revision(sessions, 2, release) == 5
 
 
 def test_marks_do_not_depend_on_the_order_of_candidates():
