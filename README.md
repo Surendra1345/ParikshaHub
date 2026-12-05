@@ -2,6 +2,15 @@
 
 A platform that takes a government recruitment exam from application to final selection: fees, seat allocation, admit cards, answer sheet scanning, scoring, objections, results and notifications.
 
+## Documents
+
+| Document | Content |
+|---|---|
+| [docs/solution.md](docs/solution.md) | Requirements, conflicts and decisions, architecture, ADRs, scenarios, bugs, AI use |
+| [docs/events.md](docs/events.md) | Events, producers, consumers and delivery rules |
+| [docs/openapi.yaml](docs/openapi.yaml) | API, generated from the code |
+| [docs/operations.md](docs/operations.md) | Running, scaling, failures, measured numbers |
+
 ## Status
 
 **The path from application to published result works, including all five minimum scenarios (1, 2, 4, 7 and 10).** This section is updated with every change.
@@ -31,12 +40,15 @@ A platform that takes a government recruitment exam from application to final se
 | Result publication at a set time, with reasons and earlier revisions | Done |
 | Notifications by WhatsApp and SMS with fallback; vendor simulator | Done |
 | Scenario 10 (revised key, with scoring workers killed) | Done: automated test and scenario runner |
+| Load test of result lookups | Done; target not yet shown, see operations |
+| Solution, events, API and operations documents | Done |
 | Live URL and video | Not available yet |
 
 ## Project structure
 
 ```
 parikshahub/
+├── docs/                       solution, events, API, operations
 ├── backend/                    Python 3.13 + FastAPI
 │   ├── app/
 │   │   ├── services/           one folder per service, each started separately
@@ -94,7 +106,7 @@ parikshahub/
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets), messaging (SMS and WhatsApp)
-│   │   └── tools/scenario.py   runs a scenario against the live system
+│   │   └── tools/              scenario runner, load test, API document generator
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
 │   │   ├── script.py.mako      template for new migrations
@@ -144,7 +156,7 @@ parikshahub/
 ├── docker/
 │   ├── backend.Dockerfile      builds the backend image and the test image
 │   ├── frontend.Dockerfile     tests and builds the web app, served by nginx
-│   ├── nginx.conf              serves the app and forwards /api to the gateway
+│   ├── nginx.conf              serves the app, forwards /api to the gateway and result lookups to results
 │   ├── check-isolation.sh      checks no service reaches another's database
 │   └── postgres/
 │       ├── Dockerfile          PostgreSQL with the startup script built in
@@ -436,6 +448,18 @@ source .venv/bin/activate && pip install -r requirements-dev.txt
 ```bash
 ruff check . && pytest
 ```
+
+## Load test and generated API document
+
+```bash
+docker compose run --rm --build loadtest --rows 900000 --seconds 60
+```
+
+```bash
+cd backend && .venv/bin/python -m app.tools.openapi > ../docs/openapi.yaml
+```
+
+The web server sends `/api/results/results/…` straight to the results service, which runs several processes (`RESULTS_PROCESSES`). Measured numbers are in [docs/operations.md](docs/operations.md).
 
 ## Known limitations
 

@@ -1,0 +1,52 @@
+# Events
+
+Services share no database. They tell each other what happened through RabbitMQ.
+
+## Envelope
+
+| Field | Meaning |
+|---|---|
+| `event_id` | Unique. Consumers use it to ignore repeats. |
+| `type`, `version` | Event name and shape. Unknown payload fields are ignored. |
+| `occurred_at` | When it happened. |
+| `trace_id` | Follows one action across services and logs. |
+| `aggregate_id`, `sequence` | The thing the event is about. |
+| `payload` | See below. |
+
+## Delivery rules
+
+1. A state change and its event are written in one transaction (outbox). A relay publishes afterwards and marks the row only once the broker confirms.
+2. Delivery is at least once. Each consumer records `(event_id, consumer)` in an inbox in the same transaction as its effect, so a repeat does nothing.
+3. A failing handler is retried after 5 s, 30 s and 5 min, then the message is kept in `<queue>.dlq`.
+4. All queues are durable quorum queues, declared by publishers too, so nothing is lost before a consumer first starts. An event nobody subscribes to is kept in `events.unrouted`.
+5. No consumer depends on message order. Where order matters the database decides (for example, a result revision is visible only when all its rows have arrived).
+
+## Catalogue
+
+| Event | Published by | Consumed by (queue) | Payload |
+|---|---|---|---|
+| `FeeSettled` | registration | allocation (`allocation.intake`), exam (`exam.intake`), notify (`notify.intake`) | applicant_id, name, date_of_birth, token_hash, mobile, district_preferences, post_preferences, needs_wheelchair_access, needs_scribe, applied_at |
+| `AllocationRequested` | allocation | allocation worker (`allocation.run`) | run_id |
+| `AllocationActivated` | allocation | none yet | run_id, seated, output_hash |
+| `AdmitCardBatchRequested` | allocation | admit card worker (`admitcard.bulk`) | run_id, batch |
+| `AdmitCardsIssued` | allocation | none yet | run_id, batch, count |
+| `SheetUploaded` | exam | ingest worker (`ingest.sheet`) | barcode, sha256 |
+| `ScoreBatchRequested` | exam | scoring worker (`scoring.batch`) | key_version, batch, barcodes (up to 500) |
+| `ScoringCompleted` | exam | scoring worker (`scoring.merit`) | key_version |
+| `ResultsPrepared` | exam | results worker (`results.intake`) | revision, reason, release_at, total, rows (up to 500: applicant_id, token_hash, result) |
+| `ResultPublished` | results | notify worker (`notify.results`) | revision, applicant_ids (up to 500) |
+
+`token_hash` is a SHA-256 of the candidate's access key; the key itself never travels. `FeeSettled` carries name, date of birth and mobile because consumers need them; the broker is not reachable from outside.
+
+Events without a consumer today land in `events.unrouted`.
+
+## Synchronous calls
+
+| From | To | Why |
+|---|---|---|
+| gateway | every service | Public requests |
+| web server | results | Result lookups, without the extra hop |
+| registration and payment worker | payment gateway (simulated) | Orders, status queries, refunds |
+| payment gateway | registration | Signed callback |
+| notify worker | SMS and WhatsApp vendor (simulated) | Send, ask for receipts |
+| allocation, exam and their workers | S3 storage | Admit cards, sheet images |

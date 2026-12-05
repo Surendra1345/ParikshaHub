@@ -6,3 +6,5 @@ class ServiceSettings(BaseSettings):
 
     database_url: str
     rabbitmq_url: str
+    db_pool_size: int = 2
+    db_max_overflow: int = 10

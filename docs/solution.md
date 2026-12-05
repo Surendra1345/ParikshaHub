@@ -1,0 +1,132 @@
+# ParikshaHub: solution document
+
+A recruitment examination platform for a fictional state board: application, fee, seats, admit cards, answer sheets, scoring, results and notices.
+
+## 1. The problem in numbers
+
+| Load | Size | What it forces |
+|---|---|---|
+| Applicants | about 9 lakh | Set-based database work; nothing per request that scans everyone |
+| Centres, shifts | 450 centres of 200–1200 seats, 30 districts, 3 shifts over 2 days | Allocation must be a repeatable batch |
+| Posts | about 3,200 in about 40 departments | Merit and preference based selection |
+| Result day | 20 lakh lookups in the first hour (556 a second on average) | A separate read model |
+| Notices | 9 lakh in 30 minutes (500 a second) | Queued, rate limited by vendors |
+
+## 2. Invariants and where each is enforced
+
+| # | Rule | Enforced by | State |
+|---|---|---|---|
+| 1 | Fee taken once, refunded once | Partial unique indexes on captured and open payments; unique refund per order | Done for fees; waivers and objection fees not built |
+| 2 | No centre overfilled | Pure allocator, unique seat constraint, SQL checks before activation | Done |
+| 3 | One seat each, deterministic allocation | Fixed ordering, run fingerprint, one active run | Done |
+| 4 | No sheet lost or scored twice | Manifest of expected sheets, content hashes, key `(barcode, key_version)` | Done |
+| 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Done |
+| 6 | Publish only when complete and final; nothing early | Publication gate; visibility needs release time and every row | Done. "Final" means the latest key |
+| 7 | Corrections are numbered revisions with a reason | One revision per key version | Done |
+| 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state | Done for cards; selections are read from the latest visible revision |
+| 9 | Notified at least once, never twice on a channel | Primary key per candidate, revision and channel; marked before sending; fallback; helpdesk list | Done, with the limit in section 3 |
+| 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions | Done at a basic level |
+
+## 3. Conflicts, ambiguities and decisions
+
+| Question | Decision | Cost |
+|---|---|---|
+| Gateway callback and status query disagree | A success from either is accepted; a failure only after the query confirms it | A false success would be believed |
+| Money captured twice | Second capture is recorded and refunded automatically | Candidate waits for the refund |
+| "Reached by at least one channel" against "never twice on a channel" when a vendor call has an unknown outcome | Never resend on that channel; try the other; if both are silent, list the candidate for people to contact | Some candidates depend on follow-up |
+| 9 lakh notices in 30 minutes against SMS at 100 a second | SMS alone could send 1.8 lakh in that time, so WhatsApp goes first and SMS covers silence | The target depends on WhatsApp capacity, which is unknown |
+| Silent SMS loss (about 2%) and late WhatsApp receipts | Receipts are asked for; silence after 30 s counts as unconfirmed | A late receipt can cause a second message on the other channel |
+| Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
+| Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
+| Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
+| Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
+| Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |
+
+## 4. Architecture
+
+```mermaid
+flowchart LR
+  B[Browser] --> W[Web server]
+  W --> G[Gateway: sign-in, routing]
+  W -- result lookups --> RS
+  G --> R[Registration] & A[Allocation] & E[Exam] & RS[Results] & N[Notify]
+  R --- RDB[(registration_db)]
+  A --- ADB[(allocation_db)]
+  E --- EDB[(exam_db)]
+  RS --- SDB[(results_db)]
+  N --- NDB[(notify_db)]
+  R & A & E & RS -- outbox --> Q{{RabbitMQ}}
+  Q --> AW[Allocation and admit card workers]
+  Q --> EW[Ingest and scoring workers]
+  Q --> SW[Results worker]
+  Q --> NW[Notify worker]
+  PW[Payment worker] --> PG[Payment gateway sim]
+  R <--> PG
+  A & AW & E & EW --> S3[(S3 storage)]
+  NW --> V[SMS and WhatsApp sim]
+```
+
+One PostgreSQL server holds five databases, each with its own login. Redis holds only the test clock and fault switches.
+
+### When something goes wrong
+
+| Failure | What happens |
+|---|---|
+| Payment gateway times out | Order is already saved; the worker queries until it is settled |
+| Callback repeated or late | Recorded as a signal; state changes at most once |
+| Worker killed mid-batch | Transaction rolls back, broker redelivers, batch runs again |
+| Handler keeps failing | Retries, then dead-letter queue |
+| Broker down | Events wait in outboxes |
+| Upload broken or damaged | Hash mismatch rejects it; the manifest shows what is still missing |
+| Scoring down on result day | Lookups continue from the results database |
+| Vendor silent | Other channel, then helpdesk list |
+
+## 5. Decisions
+
+| ADR | Decision | Instead of | Why, and what it costs |
+|---|---|---|---|
+| 1 | Five services with separate databases | One application | Result reads survive scoring problems; costs events and eventual consistency |
+| 2 | RabbitMQ with quorum queues | Kafka | Work queues, retries and dead letters fit; no replay of history |
+| 3 | Outbox and inbox | Publishing directly from requests | No lost or double effects; costs a relay and two tables |
+| 4 | Batch job inside the consumer's transaction | Per-item checkpoints | Simple and correct after a kill; a killed batch is redone, and long transactions limit batch size |
+| 5 | Allocation as a pure function | Assigning inside SQL | Easy to test with random cases; needs memory (about 1 GB for 9 lakh) |
+| 6 | Whole quarter-marks and decimal output | Floating point totals | Exact comparisons |
+| 7 | Results keeps its own copy | Querying the exam database | Fast, isolated lookups; copying takes time before release |
+| 8 | Signed role sessions checked by every service | Gateway-only checks | A request that reaches a service is still checked; secrets are shared |
+| 9 | A mark before calling a notification vendor | Retrying the send | Never twice on a channel; an unknown send is not repeated |
+
+## 6. Scenarios
+
+Each has an automated test and a seeded run against the live system.
+
+| Scenario | Subject | State |
+|---|---|---|
+| 1 | Gateway timeout, repeated and late callback | Passes |
+| 2 | Allocation for 9 lakh | Passes (903,001 candidates, two identical runs) |
+| 4 | Worker killed during admit cards | Passes |
+| 7 | Broken and repeated uploads | Passes |
+| 10 | Revised key with scoring workers killed | Passes |
+| 3, 5, 6, 8, 9, 11–18 | | No runner entry. Parts exist (card replacement for 3; redelivery after a crash for 11) but are not claimed |
+
+## 7. Bugs found while testing
+
+| Found by | Bug | Fix |
+|---|---|---|
+| 9 lakh run | PostgreSQL ran out of shared memory | Larger shared memory for the container |
+| 9 lakh run | Viewing a run checked every seat and timed out at the gateway | Checks run before activation only; statistics refreshed after bulk copy |
+| First start of the exam service | The answer pattern was an invalid expression | Escaped, with a test |
+| Scenario 10 | A candidate lost on both channels was reported as missing | Helpdesk list added |
+| Scenario 10 rerun | The runner reused candidate IDs | New IDs each run |
+| Load test | A department's selection list scanned every result row and starved lookups | Indexed post column |
+| Load test | Overflow database connections timed out under load | Fixed pool; requests queue for a connection |
+| Fresh volume | RabbitMQ sometimes failed its first start | Restart policy |
+
+## 8. Not built
+
+Fee waivers, answer key objections and their fee, photographs, centre cancellation, attendance and absentees, malpractice holds, tracing screens, staff action audit, backups, TLS between containers. Measured numbers and their limits are in [operations.md](operations.md).
+
+## 9. Use of AI, and how the work was checked
+
+Claude Code (Anthropic) was used to analyse the brief, propose the design and write most of the code, tests and documents, with the author choosing direction and reviewing and merging pull requests.
+
+Checks used: unit and integration tests, including randomised cases for allocation and uploads; seeded scenario runs that kill real worker processes; independent recounts inside the scenario runner (marks, and normalisation recomputed in SQL); a script proving database isolation; runs at 9 lakh candidates; a load test of lookups. What no test covers should be assumed unverified.

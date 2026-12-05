@@ -14,7 +14,7 @@ from app.shared.outbox import run_relay
 def create_service(name: str) -> FastAPI:
     """A service with its own database and a relay that publishes its outbox."""
     settings = ServiceSettings()
-    database = Database(settings.database_url)
+    database = Database(settings.database_url, settings.db_pool_size, settings.db_max_overflow)
     sessions = async_sessionmaker(database.engine, expire_on_commit=False)
     publisher = Publisher(settings.rabbitmq_url)
     tasks: list[asyncio.Task] = []

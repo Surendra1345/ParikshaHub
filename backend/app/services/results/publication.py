@@ -47,6 +47,7 @@ async def store_rows(session: AsyncSession, event: Event) -> None:
                             "revision": data["revision"],
                             "applicant_id": UUID(row["applicant_id"]),
                             "token_hash": row["token_hash"],
+                            "post": row["result"].get("post"),
                             "result": row["result"],
                         }
                         for row in data["rows"]
@@ -106,7 +107,7 @@ async def selections(sessions: Sessions, clock: Clock, department: str) -> dict:
             return {"department": department, "published": False, "selected": []}
         rows = await session.scalars(
             select(ResultRow)
-            .where(ResultRow.revision == publication.revision, ResultRow.result["post"].astext.in_(codes))
+            .where(ResultRow.revision == publication.revision, ResultRow.post.in_(codes))
             .order_by(ResultRow.result["rank"].as_integer())
         )
         selected = [
