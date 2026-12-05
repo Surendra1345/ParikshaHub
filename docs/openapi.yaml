@@ -643,6 +643,63 @@
         ]
       }
     },
+    "/allocation/centres/{centre_id}/close": {
+      "post": {
+        "summary": "Close",
+        "description": "Then run, activate and release: only the people seated there get new cards.",
+        "operationId": "allocation_close_centres__centre_id__close_post",
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Centre Id"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "allocation"
+        ]
+      }
+    },
     "/allocation/runs": {
       "post": {
         "summary": "Start",
@@ -1278,6 +1335,185 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Review"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "exam"
+        ]
+      }
+    },
+    "/exam/outstanding": {
+      "get": {
+        "summary": "Outstanding",
+        "operationId": "exam_outstanding_outstanding_get",
+        "parameters": [
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "exam"
+        ]
+      }
+    },
+    "/exam/sheets/{barcode}/withdraw": {
+      "post": {
+        "summary": "Withdraw",
+        "operationId": "exam_withdraw_sheets__barcode__withdraw_post",
+        "parameters": [
+          {
+            "name": "barcode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Barcode"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Withdrawal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "exam"
+        ]
+      }
+    },
+    "/exam/sheets/{barcode}/restore": {
+      "post": {
+        "summary": "Restore",
+        "operationId": "exam_restore_sheets__barcode__restore_post",
+        "parameters": [
+          {
+            "name": "barcode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Barcode"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Restoration"
               }
             }
           }
@@ -2254,6 +2490,27 @@
         ],
         "title": "Release"
       },
+      "Restoration": {
+        "properties": {
+          "officer": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Officer"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "officer"
+        ],
+        "title": "Restoration"
+      },
       "Review": {
         "properties": {
           "answers": {
@@ -2274,6 +2531,37 @@
           "reviewer"
         ],
         "title": "Review"
+      },
+      "Withdrawal": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ABSENT",
+              "LOST",
+              "UNREADABLE"
+            ],
+            "title": "Reason"
+          },
+          "officer": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Officer"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "officer"
+        ],
+        "title": "Withdrawal"
       },
       "Find": {
         "properties": {

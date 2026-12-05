@@ -10,6 +10,7 @@ import os
 import random
 import sys
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -245,6 +246,162 @@ async def wait_for(read, done, what: str, limit: float = 900):
         await asyncio.sleep(1)
 
 
+async def put_on_roll(database, publisher_url: str, people) -> None:
+    """Announces paid candidates and waits until the exam service knows them: it takes no other sheets."""
+    publisher = Publisher(publisher_url)
+    for p in people:
+        await publisher.publish(fee_settled(p))
+    await publisher.close()
+    ids = [UUID(p.id) for p in people]
+
+    async def known() -> int:
+        async with database.connect() as connection:
+            return await connection.scalar(
+                text("SELECT count(*) FROM exam_candidate WHERE applicant_id = ANY(:ids)"), {"ids": ids}
+            )
+
+    await wait_for(known, lambda count: count == len(people), "the roll")
+
+
+async def scenario_3(args: argparse.Namespace, report: Report) -> None:
+    """A centre cancels before the exam: only its candidates move, get new cards and are told once."""
+    database = create_async_engine(os.environ["ALLOCATION_DATABASE_URL"])
+    notify = create_async_engine(os.environ["NOTIFY_DATABASE_URL"])
+    clock = SharedClock(Redis.from_url(os.environ["REDIS_URL"]))
+    people = [
+        replace(p, id=str(uuid4()))
+        for p in demo_candidates(args.seed, args.applicants if args.applicants_given else 900)
+    ]
+    ids = [UUID(p.id) for p in people]
+
+    async def rows(query: str, **values):
+        async with database.connect() as connection:
+            return (await connection.execute(text(query), values)).all()
+
+    publisher = Publisher(os.environ["RABBITMQ_URL"])
+    for p in people:
+        event = fee_settled(p)
+        event.payload["mobile"] = "9000000000"
+        await publisher.publish(event)
+    await publisher.close()
+    await wait_for(
+        lambda: rows("SELECT count(*) FROM candidate WHERE applicant_id = ANY(:ids)", ids=ids),
+        lambda found: found[0][0] == len(people),
+        "candidates to arrive",
+    )
+    total = (await rows("SELECT count(*) FROM candidate"))[0][0]
+    if total > 50_000:
+        raise SystemExit(
+            f"RESULT: NOT RUN ({total} candidates are stored; cards for all of them would take hours. "
+            "Reset with `docker compose down -v` first.)"
+        )
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/allocation",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=180,
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        async def allocate_and_activate() -> None:
+            run_id = (await call("POST", "/runs"))["run_id"]
+            run = await wait_for(
+                lambda: call("GET", f"/runs/{run_id}"), lambda r: r["status"] != "REQUESTED", "the run"
+            )
+            report.check("everyone is seated", run["status"], "COMPLETE")
+            await call("POST", f"/runs/{run_id}/activate")
+
+        async def release() -> None:
+            await call("POST", "/cards/generate")
+            await wait_for(lambda: call("GET", "/cards/progress"), lambda p: p["queued"] == 0, "cards", 900)
+
+        async def seating() -> dict:
+            found = await rows(
+                "SELECT a.applicant_id, a.centre_id, a.shift, a.seat_no FROM assignment a "
+                "JOIN allocation_run r ON r.id = a.run_id WHERE r.status = 'ACTIVE'"
+            )
+            return {row[0]: tuple(row[1:]) for row in found}
+
+        async def live() -> dict:
+            found = await rows("SELECT applicant_id, id, version FROM admit_card WHERE status = 'ISSUED'")
+            return {row[0]: (row[1], row[2]) for row in found}
+
+        await call("POST", "/centres/demo", json={"seed": args.seed, "count": 30})
+        await allocate_and_activate()
+        await release()
+        before, old = await seating(), await live()
+        centre, occupants = Counter(seat[0] for seat in before.values()).most_common(1)[0]
+        there = {a for a, seat in before.items() if seat[0] == centre}
+        print(f"fault: centre {centre} with {occupants} candidates cancels")
+        await call("POST", f"/centres/{centre}/close")
+        try:
+            await allocate_and_activate()
+            after = await seating()
+            report.check(
+                "only those who must move are moved",
+                {a for a in before if after[a] != before[a]} == there,
+                True,
+            )
+            report.check(
+                "nobody is left at the cancelled centre", sum(s[0] == centre for s in after.values()), 0
+            )
+            await release()
+            new = await live()
+            report.check(
+                "cards of everyone else are untouched",
+                sum(new[a] != old[a] for a in old if a not in there),
+                0,
+            )
+            report.check(
+                "moved candidates hold a new version",
+                sum(new[a][1] == old[a][1] + 1 for a in there),
+                len(there),
+            )
+            sample = next(iter(there))
+            sig = signature(os.environ["CARD_SECRET"], str(old[sample][0]))
+            check = await call("GET", "/cards/verify", params={"card": str(old[sample][0]), "sig": sig})
+            report.check("invariant 8: QR check refuses the old card", check["valid"], False)
+            await release()  # pressed again: nothing more happens
+
+            async def notices() -> tuple[int, int]:
+                async with notify.connect() as connection:
+                    found = (
+                        await connection.execute(
+                            text(
+                                "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
+                                "SELECT bool_or(status = 'DELIVERED') AS ok, "
+                                "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
+                                "WHERE kind = 'card' AND applicant_id = ANY(:ids) "
+                                "GROUP BY applicant_id, revision) x"
+                            ),
+                            {"ids": list(there)},
+                        )
+                    ).one()
+                return found[0], found[1]
+
+            deadline = time.monotonic() + 300
+            try:
+                while sum(await notices()) < len(there) and time.monotonic() < deadline:
+                    await clock.set(await clock.now() + timedelta(seconds=40))
+                    await asyncio.sleep(3)
+            finally:
+                await clock.reset()
+            reached, unreachable = await notices()
+            print(f"  {reached} told; {unreachable} lost on both channels")
+            report.check("each moved candidate is told once or listed", reached + unreachable, len(there))
+            async with httpx.AsyncClient(base_url=os.environ["MESSAGING_URL"]) as vendor:
+                ledger = (await vendor.get("/ledger")).json()
+            report.check("invariant 9: messages sent twice on one channel", ledger["sent_more_than_once"], 0)
+        finally:
+            await call("POST", "/centres/demo", json={"seed": args.seed, "count": 30})
+    await notify.dispose()
+    await database.dispose()
+
+
 async def scenario_4(args: argparse.Namespace, report: Report) -> None:
     """A worker is killed halfway through generating admit cards. No gaps and no duplicates."""
     rng = random.Random(args.seed)
@@ -293,6 +450,11 @@ async def scenario_4(args: argparse.Namespace, report: Report) -> None:
         await wait_for(
             lambda: call("GET", f"/runs/{run_id}"), lambda r: r["status"] != "REQUESTED", "the run"
         )
+        # Unchanged seats keep their cards, so earlier runs' cards are withdrawn to make a full set.
+        async with database.begin() as connection:
+            await connection.execute(
+                text("UPDATE admit_card SET status = 'REVOKED' WHERE status IN ('QUEUED', 'ISSUED')")
+            )
         crashes = rng.randrange(2, 4)
         print(f"fault: the next {crashes} workers to reach the middle of a batch are killed")
         await redis.set(f"fault:admitcard:{run_id}", crashes, ex=3600)
@@ -360,12 +522,14 @@ async def scenario_7(args: argparse.Namespace, report: Report) -> None:
     good_scans = {barcode: files[barcode] for barcode in torn}
     for barcode in torn:
         files[barcode] = files[barcode][: len(files[barcode]) // 2]
+    people = [replace(p, id=str(uuid4())) for p in demo_candidates(args.seed, count)]
+    await put_on_roll(database, os.environ["RABBITMQ_URL"], people)
     manifest = {
         "batch_id": batch,
         "hub_id": "hub-sim",
         "sheets": [
-            {"barcode": b, "applicant_id": str(uuid4()), "shift": rng.randrange(1, 4), "sha256": sha(c)}
-            for b, c in files.items()
+            {"barcode": b, "applicant_id": p.id, "shift": rng.randrange(1, 4), "sha256": sha(c)}
+            for (b, c), p in zip(files.items(), people, strict=True)
         ],
     }
 
@@ -502,6 +666,13 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
             response.raise_for_status()
             return response.json()
 
+        await wait_for(
+            lambda: scalar(
+                "SELECT count(*) FROM exam_candidate WHERE token_hash = :t", t=sha(token.encode())
+            ),
+            lambda n: n == count,
+            "candidate details",
+        )
         print(f"uploading {count} answer sheets")
         order = sorted(files)
         for start in range(0, count, 500):
@@ -542,15 +713,10 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
         for start in range(0, count, 16):
             await asyncio.gather(*map(upload, order[start : start + 16]))
         overview = lambda: call("GET", "/exam/overview")  # noqa: E731
-        await wait_for(overview, lambda o: set(o["sheets"]) == {"READ"}, "every sheet to be read", 600)
         await wait_for(
-            lambda: scalar(
-                "SELECT count(*) FROM exam_candidate WHERE token_hash = :t", t=sha(token.encode())
-            ),
-            lambda n: n == count,
-            "candidate details",
+            overview, lambda o: set(o["sheets"]) <= {"READ", "WITHDRAWN"}, "every sheet to be read", 600
         )
-        total = await scalar("SELECT count(*) FROM sheet")
+        total = await scalar("SELECT count(*) FROM sheet WHERE status = 'READ'")
 
         async def score(answers: list[str], reason: str, crash: bool) -> tuple[int, int]:
             expected = 1 + len((await overview())["keys"])
@@ -664,7 +830,8 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
                                 "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
                                 "SELECT bool_or(status = 'DELIVERED') AS ok, "
                                 "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
-                                "WHERE revision = :r AND applicant_id = ANY(:ids) GROUP BY applicant_id) x"
+                                "WHERE kind = 'result' AND revision = :r AND applicant_id = ANY(:ids) "
+                                "GROUP BY applicant_id) x"
                             ),
                             {"r": second, "ids": ids},
                         )
@@ -691,7 +858,7 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
     await database.dispose()
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4, 7: scenario_7, 10: scenario_10}
+SCENARIOS = {1: scenario_1, 2: scenario_2, 3: scenario_3, 4: scenario_4, 7: scenario_7, 10: scenario_10}
 
 
 def main() -> None:

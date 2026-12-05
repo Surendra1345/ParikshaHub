@@ -37,7 +37,17 @@ class Vendor(Protocol):
 
 
 def message_id(row: Notification) -> str:
-    return f"{row.applicant_id}:{row.revision}:{row.channel}"
+    subject = row.revision if row.kind == "result" else f"{row.kind}{row.revision}"
+    return f"{row.applicant_id}:{subject}:{row.channel}"
+
+
+def message_text(row: Notification) -> str:
+    if row.kind == "card":
+        return (
+            "Your examination seat has changed and your earlier admit card is no longer valid. "
+            "Sign in to download the new card once it is released."
+        )
+    return f"Your examination result (revision {row.revision}) is available."
 
 
 async def record_contact(session: AsyncSession, event: Event) -> None:
@@ -57,12 +67,31 @@ async def queue_notices(session: AsyncSession, event: Event) -> None:
         [
             {
                 "applicant_id": UUID(applicant),
+                "kind": "result",
                 "revision": event.payload["revision"],
                 "channel": CHANNELS[0],
                 "status": "PENDING",
                 "check_at": event.occurred_at,
             }
             for applicant in event.payload["applicant_ids"]
+        ],
+    )
+
+
+async def queue_card_notices(session: AsyncSession, event: Event) -> None:
+    """AdmitCardsReplaced consumer."""
+    await session.execute(
+        insert(Notification).on_conflict_do_nothing(),
+        [
+            {
+                "applicant_id": UUID(card["applicant_id"]),
+                "kind": "card",
+                "revision": card["version"],
+                "channel": CHANNELS[0],
+                "status": "PENDING",
+                "check_at": event.occurred_at,
+            }
+            for card in event.payload["cards"]
         ],
     )
 
@@ -99,13 +128,15 @@ async def send_once(sessions: Sessions, clock: Clock, vendor: Vendor) -> int:
                 row.channel,
                 message_id(row),
                 numbers.get(row.applicant_id, ""),
-                f"Your examination result (revision {row.revision}) is available.",
+                message_text(row),
             )
         except VendorUnavailable:
             log.warning("no answer for %s; waiting for a receipt", message_id(row))
             continue
         async with sessions.begin() as session:
-            stored = await session.get_one(Notification, (row.applicant_id, row.revision, row.channel))
+            stored = await session.get_one(
+                Notification, (row.applicant_id, row.kind, row.revision, row.channel)
+            )
             if stored.status == "SENDING":
                 stored.status = "SENT"
     return len(rows)
@@ -130,6 +161,7 @@ async def check_once(sessions: Sessions, clock: Clock, vendor: Vendor) -> int:
                 insert(Notification)
                 .values(
                     applicant_id=row.applicant_id,
+                    kind=row.kind,
                     revision=row.revision,
                     channel=other,
                     status="PENDING",
@@ -147,13 +179,13 @@ async def unreached(sessions: Sessions) -> list[dict]:
     """Candidates both channels failed, for the helpdesk."""
     async with sessions() as session:
         rows = await session.execute(
-            select(Notification.applicant_id, Notification.revision)
+            select(Notification.applicant_id, Notification.kind, Notification.revision)
             .where(Notification.status == "UNCONFIRMED")
-            .group_by(Notification.applicant_id, Notification.revision)
+            .group_by(Notification.applicant_id, Notification.kind, Notification.revision)
             .having(func.count() == len(CHANNELS))
             .limit(1000)
         )
-        return [{"applicant_id": a, "revision": r} for a, r in rows]
+        return [{"applicant_id": a, "kind": k, "revision": r} for a, k, r in rows]
 
 
 async def counts(sessions: Sessions) -> dict:

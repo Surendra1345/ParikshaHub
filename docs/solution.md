@@ -19,11 +19,11 @@ A recruitment examination platform for a fictional state board: application, fee
 | 1 | Fee taken once, refunded once | Partial unique indexes on captured and open payments; unique refund per order | Done for fees; waivers and objection fees not built |
 | 2 | No centre overfilled | Pure allocator, unique seat constraint, SQL checks before activation | Done |
 | 3 | One seat each, deterministic allocation | Fixed ordering, run fingerprint, one active run | Done |
-| 4 | No sheet lost or scored twice | Manifest of expected sheets, content hashes, key `(barcode, key_version)` | Done |
-| 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Done |
+| 4 | No sheet lost or scored twice | Manifest of expected sheets naming only paid candidates, content hashes, key `(barcode, key_version)`; leaving a sheet out is a recorded decision | Done; seat and shift of a sheet are not checked |
+| 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Stored; there is no screen or request to view the image |
 | 6 | Publish only when complete and final; nothing early | Publication gate; visibility needs release time and every row | Done. "Final" means the latest key |
 | 7 | Corrections are numbered revisions with a reason | One revision per key version | Done |
-| 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state | Done for cards; selections are read from the latest visible revision |
+| 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state; only changed seats are replaced | Done for cards; selections are read from the latest visible revision |
 | 9 | Notified at least once, never twice on a channel | Primary key per candidate, revision and channel; marked before sending; fallback; helpdesk list | Done, with the limit in section 3 |
 | 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions; result page by registration number and date of birth | Done at a basic level |
 
@@ -105,11 +105,12 @@ Each has an automated test and a seeded run against the live system.
 | Scenario | Subject | State |
 |---|---|---|
 | 1 | Gateway timeout, repeated and late callback | Passes |
-| 2 | Allocation for 9 lakh | Passes (903,001 candidates, two identical runs) |
+| 2 | Allocation for 9 lakh | Passes (903,001 candidates, two identical runs; not repeated at that size since seats are kept) |
+| 3 | A centre cancels before the exam | Passes (900 added candidates, 30 centres) |
 | 4 | Worker killed during admit cards | Passes |
 | 7 | Broken and repeated uploads | Passes |
 | 10 | Revised key with scoring workers killed | Passes |
-| 3, 5, 6, 8, 9, 11–18 | | No runner entry. Parts exist (card replacement for 3; redelivery after a crash for 11) but are not claimed |
+| 5, 6, 8, 9, 11–18 | | No runner entry. Parts exist (redelivery after a crash for 11; withdrawing absent sheets for 15) but are not claimed |
 
 ## 7. Bugs found while testing
 
@@ -129,7 +130,7 @@ Each has an automated test and a seeded run against the live system.
 
 ## 8. Not built
 
-Fee waivers, answer key objections and their fee, photographs, centre cancellation, attendance and absentees, malpractice holds, tracing screens, staff action audit, backups, TLS between containers. Measured numbers and their limits are in [operations.md](operations.md).
+Fee waivers, answer key objections and their fee, photographs, attendance records, malpractice holds, tracing screens, staff action audit, backups, TLS between containers. Measured numbers and their limits are in [operations.md](operations.md).
 
 ## 9. Use of AI, and how the work was checked
 

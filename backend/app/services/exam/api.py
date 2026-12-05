@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
@@ -28,6 +29,17 @@ class NewKey(BaseModel):
                 "give 100 entries: accepted options such as A or AC, or X for a dropped question"
             )
         return value
+
+
+class Withdrawal(BaseModel):
+    reason: Literal["ABSENT", "LOST", "UNREADABLE"]
+    officer: str = Field(min_length=2, max_length=60)
+    note: str = Field(default="", max_length=300)
+
+
+class Restoration(BaseModel):
+    officer: str = Field(min_length=2, max_length=60)
+    note: str = Field(default="", max_length=300)
 
 
 class Release(BaseModel):
@@ -78,6 +90,29 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"status": "READ"}
+
+    @router.get("/outstanding", dependencies=only("scanning", "controller"))
+    async def outstanding():
+        return await ingest.outstanding(sessions)
+
+    @router.post("/sheets/{barcode}/withdraw", dependencies=only("controller"))
+    async def withdraw(barcode: str, body: Withdrawal):
+        try:
+            await ingest.withdraw(sessions, barcode, body.reason, body.officer, body.note)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "sheet not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+        return {"status": "WITHDRAWN"}
+
+    @router.post("/sheets/{barcode}/restore", dependencies=only("controller"))
+    async def restore(barcode: str, body: Restoration):
+        try:
+            return {"status": await ingest.restore(sessions, barcode, body.officer, body.note)}
+        except ingest.NotFound as error:
+            raise HTTPException(404, "sheet not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
 
     @router.get("/attention", dependencies=only("scanning"))
     async def attention():

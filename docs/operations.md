@@ -46,6 +46,8 @@ The start stops if a secret is missing or still an example value, and fault swit
 | Payments stay unsettled | Finance screen | The payment worker keeps asking; check the gateway |
 | Hub says it sent sheets that are missing | `GET /exam/batches/{id}` | Send the listed sheets again |
 | Candidates not reached | `GET /notify/unreached` | Contact them another way |
+| A key is refused: sheets are not read | `GET /exam/outstanding` | Rescan or review; or leave the sheet out on the controller screen |
+| A centre cannot be used | | Close it on the allocation screen, then run, activate and release |
 | A published result is wrong | | Publish a new key or revision with a reason; earlier ones stay listed |
 | A worker dies | | Nothing: the broker redelivers and the batch runs again |
 

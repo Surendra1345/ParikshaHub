@@ -35,7 +35,7 @@ class Sheet(ExamBase):
     shift: Mapped[int]
     expected_sha256: Mapped[str]
     stored_sha256: Mapped[str | None]
-    status: Mapped[str]  # EXPECTED | UPLOADED | READ | NEEDS_REVIEW | CORRUPT
+    status: Mapped[str]  # EXPECTED | UPLOADED | READ | NEEDS_REVIEW | CORRUPT | WITHDRAWN
     answers: Mapped[str | None]
     note: Mapped[str | None]
     reviewed_by: Mapped[str | None]
@@ -51,6 +51,20 @@ class UploadAttempt(ExamBase):
     sha256: Mapped[str]
     outcome: Mapped[str]  # stored | repeat | damaged | conflict
     received_at: Mapped[datetime]
+
+
+class SheetDecision(ExamBase):
+    """Every time a person left a sheet out of scoring, or put it back."""
+
+    __tablename__ = "sheet_decision"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    barcode: Mapped[str] = mapped_column(ForeignKey("sheet.barcode"), index=True)
+    action: Mapped[str]  # WITHDRAWN | RESTORED
+    reason: Mapped[str | None]  # ABSENT | LOST | UNREADABLE
+    officer: Mapped[str]
+    note: Mapped[str]
+    decided_at: Mapped[datetime]
 
 
 class ExamCandidate(ExamBase):

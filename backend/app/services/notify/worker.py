@@ -8,9 +8,15 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.services.notify.config import NotifySettings
-from app.services.notify.delivery import check_once, queue_notices, record_contact, send_once
+from app.services.notify.delivery import (
+    check_once,
+    queue_card_notices,
+    queue_notices,
+    record_contact,
+    send_once,
+)
 from app.services.notify.vendor import HttpVendor
-from app.shared.broker import NOTIFY_INTAKE, NOTIFY_RESULTS
+from app.shared.broker import NOTIFY_CARDS, NOTIFY_INTAKE, NOTIFY_RESULTS
 from app.shared.clock import SharedClock
 from app.shared.consumer import consume
 from app.shared.database import Database
@@ -30,6 +36,7 @@ async def main() -> None:
     async with connection:
         await consume(await connection.channel(), NOTIFY_INTAKE, sessions, record_contact, prefetch=50)
         await consume(await connection.channel(), NOTIFY_RESULTS, sessions, queue_notices, prefetch=4)
+        await consume(await connection.channel(), NOTIFY_CARDS, sessions, queue_card_notices, prefetch=4)
         log.info("notify worker started")
         while True:
             try:

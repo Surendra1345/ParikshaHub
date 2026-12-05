@@ -5,12 +5,12 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.services.allocation.allocate import Candidate, Centre, allocate, input_hash, output_hash
-from app.services.allocation.models import AdmitCard, CandidateRow, CentreRow, Run, UnseatedRow
+from app.services.allocation.allocate import Candidate, Centre, Seat, allocate, input_hash, output_hash
+from app.services.allocation.models import Assignment, CandidateRow, CentreRow, Run, UnseatedRow
 from app.shared.events import Event
 from app.shared.outbox import add_event
 
@@ -59,6 +59,15 @@ async def save_centres(sessions: Sessions, centres: list[Centre]) -> None:
         await session.execute(statement, rows)
 
 
+async def close_centre(sessions: Sessions, centre_id: str) -> None:
+    """A centre that can no longer be used: the next run moves the people seated there."""
+    async with sessions.begin() as session:
+        centre = await session.get(CentreRow, centre_id, with_for_update=True)
+        if centre is None:
+            raise NotFound
+        centre.capacity = centre.wheelchair_seats = centre.scribe_places = 0
+
+
 async def request_run(sessions: Sessions) -> UUID:
     async with sessions.begin() as session:
         run = Run(status="REQUESTED", requested_at=datetime.now(UTC))
@@ -97,9 +106,20 @@ async def _load(session: AsyncSession) -> tuple[list[Centre], list[Candidate]]:
     return centres, candidates
 
 
-def _compute(centres: list[Centre], candidates: list[Candidate]):
-    seats, unseated = allocate(centres, candidates)
-    return seats, unseated, input_hash(centres, candidates), output_hash(seats)
+async def _held(session: AsyncSession) -> dict[str, Seat]:
+    """The seating in force, which a new run keeps wherever it can."""
+    a = Assignment
+    rows = await session.execute(
+        select(a.applicant_id, a.centre_id, a.shift, a.seat_no, a.preference)
+        .join(Run, Run.id == a.run_id)
+        .where(Run.status == "ACTIVE")
+    )
+    return {str(row[0]): Seat(str(row[0]), *row[1:]) for row in rows}
+
+
+def _compute(centres: list[Centre], candidates: list[Candidate], held: dict[str, Seat]):
+    seats, unseated = allocate(centres, candidates, held)
+    return seats, unseated, input_hash(centres, candidates, held), output_hash(seats)
 
 
 async def _copy_seats(session: AsyncSession, run_id: UUID, seats: list) -> None:
@@ -122,8 +142,11 @@ async def execute_run(session: AsyncSession, event: Event) -> None:
     if run is None or run.status != "REQUESTED":
         return
     centres, candidates = await _load(session)
+    held = await _held(session)
     # In a thread, so the broker connection stays alive during a long run.
-    seats, unseated, run.input_hash, run.output_hash = await asyncio.to_thread(_compute, centres, candidates)
+    seats, unseated, run.input_hash, run.output_hash = await asyncio.to_thread(
+        _compute, centres, candidates, held
+    )
     await _copy_seats(session, run.id, seats)
     # So that the checks before activation are planned for the real table sizes.
     await session.execute(text("ANALYZE assignment, candidate"))
@@ -169,15 +192,38 @@ async def check_run(session: AsyncSession, run_id: UUID) -> dict[str, int]:
 
 
 LIVE = ("QUEUED", "ISSUED")
+NOTICE_CHUNK = 500
+
+# A card whose centre, shift and seat are unchanged stays valid and simply moves to the new run.
+CARRY_CARDS = """
+UPDATE admit_card c SET run_id = :run FROM assignment a
+WHERE c.status IN ('QUEUED', 'ISSUED') AND c.run_id <> :run AND a.run_id = :run
+  AND a.applicant_id = c.applicant_id AND a.centre_id = c.centre_id
+  AND a.shift = c.shift AND a.seat_no = c.seat_no
+"""
+REVOKE_CARDS = """
+UPDATE admit_card SET status = 'REVOKED' WHERE status IN ('QUEUED', 'ISSUED') AND run_id <> :run
+RETURNING applicant_id, version, issued_at
+"""
 
 
-async def revoke_other_runs(session: AsyncSession, run_id: UUID) -> None:
-    """A newly activated allocation makes every card from an earlier one invalid."""
-    await session.execute(
-        update(AdmitCard)
-        .where(AdmitCard.run_id != run_id, AdmitCard.status.in_(LIVE))
-        .values(status="REVOKED")
+async def replace_changed_cards(session: AsyncSession, run_id: UUID) -> int:
+    """Invariant 8: withdraws only the cards whose seat changed, and has their holders told once."""
+    await session.execute(text(CARRY_CARDS), {"run": run_id})
+    revoked = (await session.execute(text(REVOKE_CARDS), {"run": run_id})).all()
+    # Only someone who had a card to download needs to hear that it no longer counts.
+    told = sorted(
+        ({"applicant_id": str(r.applicant_id), "version": r.version} for r in revoked if r.issued_at),
+        key=lambda card: card["applicant_id"],
     )
+    for start in range(0, len(told), NOTICE_CHUNK):
+        add_event(
+            session,
+            "AdmitCardsReplaced",
+            str(run_id),
+            {"run_id": str(run_id), "cards": told[start : start + NOTICE_CHUNK]},
+        )
+    return len(revoked)
 
 
 async def activate(sessions: Sessions, run_id: UUID) -> None:
@@ -199,7 +245,7 @@ async def activate(sessions: Sessions, run_id: UUID) -> None:
             previous.status = "SUPERSEDED"
             await session.flush()
         run.status = "ACTIVE"
-        await revoke_other_runs(session, run.id)
+        await replace_changed_cards(session, run.id)
         add_event(
             session,
             "AllocationActivated",

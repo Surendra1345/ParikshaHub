@@ -65,6 +65,63 @@ interface Overview {
 
 const keyRows = (o: Overview) => o.keys.map((k) => [k.version, k.reason, k.scored]);
 
+interface Outstanding {
+  count: number;
+  outstanding: { barcode: string; batch_id: string; status: string; note: string | null }[];
+  withdrawn: { barcode: string; reason: string; officer: string; note: string }[];
+}
+
+/** One missing or unreadable sheet blocks every key until someone decides what happened to it. */
+function HeldSheets({ session }: { session: string }) {
+  const { data, error, refresh } = useStaffData<Outstanding>(session, "/exam/outstanding");
+  const { message, send } = useAction(session, refresh);
+
+  function withdraw(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    send(
+      `/exam/sheets/${encodeURIComponent(value("barcode"))}/withdraw`,
+      { reason: value("reason"), officer: value("officer"), note: value("note") },
+      "Left out of scoring.",
+    );
+  }
+
+  function restore(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    send(`/exam/sheets/${encodeURIComponent(value("barcode"))}/restore`, { officer: value("officer") }, "Restored.");
+  }
+
+  return (
+    <>
+      <h2>Sheets holding up scoring{data ? `: ${data.count}` : ""}</h2>
+      <Problem text={error} />
+      {data && <Table head={["Barcode", "Batch", "Status", "Note"]} rows={data.outstanding.map((s) => [s.barcode, s.batch_id, s.status, s.note ?? ""])} />}
+      <h3>Leave a sheet out</h3>
+      <form className="form" onSubmit={withdraw}>
+        <label>Barcode<input name="barcode" required /></label>
+        <label>
+          Reason
+          <select name="reason" required>
+            <option value="ABSENT">Candidate was absent (nothing received)</option>
+            <option value="LOST">Sheet is lost (nothing received)</option>
+            <option value="UNREADABLE">Cannot be read or reviewed</option>
+          </select>
+        </label>
+        <label>Your name<input name="officer" minLength={2} maxLength={60} required /></label>
+        <label>Note<input name="note" maxLength={300} /></label>
+        <button type="submit">Leave out</button>
+      </form>
+      <h3>Left out</h3>
+      {data && <Table head={["Barcode", "Reason", "Decided by", "Note"]} rows={data.withdrawn.map((s) => [s.barcode, s.reason, s.officer, s.note])} />}
+      <form className="form" onSubmit={restore}>
+        <label>Barcode to put back<input name="barcode" required /></label>
+        <label>Your name<input name="officer" minLength={2} maxLength={60} required /></label>
+        <button type="submit" className="secondary">Put back</button>
+      </form>
+      <Status text={message} />
+    </>
+  );
+}
+
 export function Controller({ session }: { session: string }) {
   const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
   const notices = useStaffData<Record<string, unknown>>(session, "/notify/counts");
@@ -100,6 +157,7 @@ export function Controller({ session }: { session: string }) {
         <button type="submit">Publish</button>
       </form>
       <Status text={message} />
+      <HeldSheets session={session} />
       <h2>Notifications</h2>
       <Problem text={notices.error} />
       <pre>{notices.data ? JSON.stringify(notices.data, null, 2) : "…"}</pre>
