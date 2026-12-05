@@ -3,8 +3,11 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from pydantic import BaseModel
+
+from app.shared.logs import configure_logging
+from app.shared.trace import HEADER, use_trace_id
 
 ReadinessCheck = Callable[[], Awaitable[None]]
 
@@ -24,16 +27,28 @@ def create_app(
     name: str,
     checks: dict[str, ReadinessCheck] | None = None,
     on_stop: Callable[[], Awaitable[None]] | None = None,
+    on_start: Callable[[], Awaitable[None]] | None = None,
 ) -> FastAPI:
     """Base web app: /health says the process is up, /ready says its dependencies answer."""
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if on_start:
+            await on_start()
         yield
         if on_stop:
             await on_stop()
 
     app = FastAPI(title=f"ParikshaHub {name}", lifespan=lifespan)
+
+    configure_logging()
+
+    @app.middleware("http")
+    async def trace(request: Request, call_next):
+        trace_id = use_trace_id(request.headers.get(HEADER))
+        response = await call_next(request)
+        response.headers[HEADER] = trace_id
+        return response
 
     @app.get("/health")
     async def health() -> Health:
