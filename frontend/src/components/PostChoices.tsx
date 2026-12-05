@@ -3,8 +3,8 @@ import { qualifications } from "../applications";
 import { MAX_CHOICES, payRange, postName, qualifies, type Post } from "../posts";
 
 /** Up to five posts in order, limited to those the chosen qualification allows. */
-export function PostChoices({ posts, qualification }: { posts: Post[]; qualification: string }) {
-  const [chosen, setChosen] = useState<string[]>(Array(MAX_CHOICES).fill(""));
+export function PostChoices({ posts, qualification, first }: { posts: Post[]; qualification: string; first: string }) {
+  const [chosen, setChosen] = useState<string[]>(() => [first, ...Array(MAX_CHOICES - 1).fill("")]);
   const open = posts.filter((p) => qualifies(qualification, p));
   const find = (code: string) => open.find((p) => p.code === code);
 

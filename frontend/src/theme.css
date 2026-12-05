@@ -97,3 +97,4 @@ button:disabled { opacity: 0.6; cursor: default; }
 .card p { margin: 8px 0; }
 .form select { max-width: 100%; min-width: 0; }
 .details dd { white-space: pre-line; }
+.card-action { color: var(--blue); font-weight: 600; }

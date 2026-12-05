@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   apply, feeState, loadApplication, payFee, summary,
   type Application, type Credentials, type NewApplication,
@@ -21,6 +22,8 @@ export function Apply() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { posts } = usePosts();
+  const [params, setParams] = useSearchParams();
+  const wantsAnother = params.has("post");
   const nameOfPost = (code: string) => {
     const post = posts.find((p) => p.code === code);
     return post ? postName(post) : code;
@@ -52,6 +55,7 @@ export function Apply() {
   function submit(details: NewApplication) {
     run(async () => {
       const created = await apply(details);
+      setParams({}, { replace: true });
       sessionStorage.setItem(STORAGE, JSON.stringify(created));
       setWho(created);
     });
@@ -72,6 +76,12 @@ export function Apply() {
 
       {!who && <ApplicationForm busy={busy} onSubmit={submit} />}
 
+      {who && application && wantsAnother && (
+        <p className="alert" role="status">
+          You already submitted an application in this tab. To apply for the post you just chose, use “Start another
+          application” below.
+        </p>
+      )}
       {who && application && (
         <section aria-live="polite">
           <h2>Application received</h2>
