@@ -15,7 +15,8 @@ A platform that takes a government recruitment exam from application to final se
 | Database migrations (outbox and inbox tables) | Done |
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
 | Test clock and trace ID | Library done; no clock endpoint yet |
-| Workers, simulators, scenario runner, web app, demo data | Not started |
+| Web app: home, role pages, live system status | Done; no sign-in or exam actions yet |
+| Workers, simulators, scenario runner, demo data | Not started |
 | Scenarios 1, 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
@@ -62,9 +63,24 @@ parikshahub/
 │   ├── pyproject.toml          test and lint settings
 │   ├── requirements.txt        libraries needed to run
 │   └── requirements-dev.txt    extra libraries for tests and lint
-├── frontend/                   React + Vite web app (empty for now)
+├── frontend/                   React + Vite + TypeScript web app
+│   ├── src/
+│   │   ├── main.tsx            starts the app
+│   │   ├── App.tsx             page addresses
+│   │   ├── theme.css           colours and layout
+│   │   ├── roles.ts            roles and their tasks
+│   │   ├── api.ts              calls the gateway
+│   │   ├── api.test.ts         unit tests for api.ts
+│   │   ├── components/Layout.tsx   header, menu and footer
+│   │   └── pages/              Home, RolePage, SystemStatus, NotFound
+│   ├── index.html              the web page shell
+│   ├── package.json            libraries and commands
+│   ├── tsconfig.json           TypeScript settings
+│   └── vite.config.ts          development server settings
 ├── docker/
 │   ├── backend.Dockerfile      builds the backend image and the test image
+│   ├── frontend.Dockerfile     tests and builds the web app, served by nginx
+│   ├── nginx.conf              serves the app and forwards /api to the gateway
 │   ├── check-isolation.sh      checks no service reaches another's database
 │   └── postgres/
 │       ├── Dockerfile          PostgreSQL with the startup script built in
@@ -92,7 +108,7 @@ parikshahub/
 
 ## Stack
 
-Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. React and Vite are planned for the frontend.
+Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. The frontend uses React, Vite and TypeScript, served by nginx.
 
 **Departure from the brief:** the brief lists Node.js, Express, TypeScript, and Prisma or Drizzle. This backend uses Python instead. A question about this has been sent to the organisers.
 
@@ -124,6 +140,7 @@ curl http://127.0.0.1:8080/status
 
 | What | Address |
 |---|---|
+| Web app | http://127.0.0.1:5173 |
 | Gateway | http://127.0.0.1:8080 |
 | RabbitMQ screen | http://127.0.0.1:15672 |
 | PostgreSQL | 127.0.0.1:5433 |
@@ -131,6 +148,20 @@ curl http://127.0.0.1:8080/status
 Local defaults work without any configuration. To override them, copy `.env.example` to `.env` **before the first start**; database logins are created only when the volume is new. These defaults are for local use only.
 
 Stop with `docker compose down` (add `-v` to delete all local data).
+
+### Frontend development
+
+With the platform running, and Node 24 or later:
+
+```bash
+cd frontend && npm ci && npm run dev
+```
+
+Stop the `web` container first (`docker compose stop web`), because both use port 5173.
+
+### Colours
+
+Navy for headings and header, blue for actions, saffron for focus and accent. Green, red and amber show state, always together with words.
 
 ## Test it
 
