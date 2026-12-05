@@ -1,0 +1,120 @@
+# Local demo defaults only. Override them in .env; never use them on a public server.
+name: parikshahub
+
+x-service: &service
+  image: parikshahub-app
+  build:
+    context: .
+    dockerfile: infra/docker/Dockerfile
+    target: runtime
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+
+services:
+  postgres:
+    # The startup script is built in, so no host file sharing is needed.
+    build: ./infra/postgres
+    image: parikshahub-postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_admin_only}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-local_service_only}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP only: during first-time setup the server listens on a socket alone.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 40
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-parikshahub}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local_broker_only}
+    ports: ["127.0.0.1:15672:15672"]
+    volumes: ["rabbitmq-data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  storage:
+    # S3-compatible store. Not published to the host: access control is added with the first upload feature.
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-s3", "-dir=/data", "-ip=storage", "-ip.bind=0.0.0.0"]
+    volumes: ["storage-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 5s
+      retries: 30
+
+  gateway:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/gateway/src/main.ts"]
+    ports: ["127.0.0.1:8080:3000"]
+
+  registration:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/registration/src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  allocation:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/allocation/src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  exam:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/exam/src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  results:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/results/src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  notify:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/notify/src/main.ts"]
+    environment:
+      DATABASE_URL: postgresql://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  tests:
+    profiles: ["test"]
+    image: parikshahub-tests
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: test
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  storage-data:

@@ -2,4 +2,4 @@
 
 Shared outbox, inbox, retry, dead-letter, clock, trace ID and logging code.
 
-Status: not implemented yet.
+Status: base HTTP app, readiness checks and shutdown only.

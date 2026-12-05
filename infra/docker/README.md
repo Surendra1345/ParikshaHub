@@ -2,4 +2,4 @@
 
 Image definitions.
 
-Status: not implemented yet.
+Status: one image for all services, plus a test target.

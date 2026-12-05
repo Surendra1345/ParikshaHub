@@ -4,18 +4,65 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**Folder structure only. Nothing runs yet.** This section is updated with every change.
+**The platform starts and each service answers health checks. No exam features yet.** This section is updated with every change.
 
 | Item | State |
 |---|---|
 | Folder structure | Done |
-| One-command setup | Not started |
+| One-command setup (gateway, 5 services, PostgreSQL, Redis, RabbitMQ, S3 store) | Done |
+| One database and login per service | Done, checked by a script |
+| CI (lint, types, tests, stack start) | Added |
+| Messaging, workers, simulators, web app, demo data | Not started |
 | Scenarios 1, 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
-## Planned stack
+## Run it
 
-React and Vite, Node.js with Express and TypeScript, PostgreSQL with Drizzle, Redis, RabbitMQ, an S3-compatible store, npm workspaces, Docker Compose and GitHub Actions.
+Only Docker (with Compose) is needed.
+
+```bash
+docker compose up -d --build --wait
+```
+
+```bash
+curl http://127.0.0.1:8080/status
+```
+
+| What | Address |
+|---|---|
+| Gateway | http://127.0.0.1:8080 |
+| RabbitMQ screen | http://127.0.0.1:15672 |
+| PostgreSQL | 127.0.0.1:5433 |
+
+Local defaults work without any configuration. To override them, copy `.env.example` to `.env` **before the first start**; database logins are created only when the volume is new. These defaults are for local use only.
+
+Stop with `docker compose down` (add `-v` to delete all local data).
+
+## Test it
+
+```bash
+docker compose run --rm --build tests
+```
+
+With the stack running, check that no service can reach another's database:
+
+```bash
+./infra/postgres/check-isolation.sh
+```
+
+With Node 24 or later installed: `npm ci` then `npm run check`.
+
+## Known limitations
+
+- `/ready` checks a service's own database only, not Redis, RabbitMQ or the S3 store.
+- The S3 store has no access control yet. It is not published to the host.
+- SeaweedFS is used as the S3 store because the MinIO images tried could not be pulled.
+
+## Stack
+
+Some of these are planned and not yet in the code.
+
+React and Vite, Node.js with Express and TypeScript, PostgreSQL with Drizzle, Redis, RabbitMQ, SeaweedFS (S3-compatible), npm workspaces, Docker Compose and GitHub Actions.
 
 ## Folder structure
 
