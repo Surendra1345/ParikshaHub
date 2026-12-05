@@ -34,11 +34,9 @@ class Applicant(RegistrationBase):
     post_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     applied_at: Mapped[datetime]
     status: Mapped[str]  # PENDING_FEE | CONFIRMED
-    # Set for people who registered through the portal and can sign in again.
+    # Set for people who applied through the portal, from their own account.
     registration_no: Mapped[str | None] = mapped_column(unique=True)
-    password_hash: Mapped[str | None]
-    failed_logins: Mapped[int] = mapped_column(default=0, server_default="0")
-    locked_until: Mapped[datetime | None]
+    account_id: Mapped[UUID | None] = mapped_column(ForeignKey("account.id"), unique=True)
 
 
 class Payment(RegistrationBase):
@@ -89,12 +87,25 @@ class Refund(RegistrationBase):
     next_attempt_at: Mapped[datetime]
 
 
-class OtpCode(RegistrationBase):
-    """The latest one-time code sent to a mobile number. Only its hash is kept."""
+class Account(RegistrationBase):
+    """How a candidate signs in. The email address was proved by a code sent to it."""
 
-    __tablename__ = "otp_code"
+    __tablename__ = "account"
 
-    mobile: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(unique=True)
+    password_hash: Mapped[str]
+    created_at: Mapped[datetime]
+    failed_logins: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_until: Mapped[datetime | None]
+
+
+class EmailCode(RegistrationBase):
+    """The latest one-time code mailed to an address. Only its hash is kept."""
+
+    __tablename__ = "email_code"
+
+    email: Mapped[str] = mapped_column(primary_key=True)
     code_hash: Mapped[str]
     sent_at: Mapped[datetime]
     expires_at: Mapped[datetime]

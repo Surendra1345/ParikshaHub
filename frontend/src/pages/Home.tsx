@@ -11,7 +11,7 @@ export function Home() {
         <p>Fees, seat allocation, admit cards, answer sheet scoring and results in one place.</p>
         <p className="actions">
           <Link className="button" to="/posts">See posts and apply</Link>
-          <Link className="button" to="/login">Candidate sign-in</Link>
+          <Link className="button" to="/login">Sign in or create account</Link>
         </p>
       </section>
 
@@ -21,7 +21,7 @@ export function Home() {
       </ol>
 
       <h2>Choose your role</h2>
-      <p className="muted">Candidates sign in with their registration number. Staff use the staff sign-in.</p>
+      <p className="muted">Candidates sign in with their email address. Staff use the staff sign-in.</p>
       <div className="cards">
         {roles.map((role) => (
           <Link key={role.id} to={`/roles/${role.id}`} className="card">

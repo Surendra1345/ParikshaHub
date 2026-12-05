@@ -10,7 +10,7 @@ export function PostChoices({ posts, qualification, first }: { posts: Post[]; qu
 
   return (
     <fieldset>
-      <legend>4. Posts you are applying for</legend>
+      <legend>Posts you are applying for</legend>
       {!qualification && <p className="muted">Choose your highest qualification first.</p>}
       {qualification && (
         <p className="muted">

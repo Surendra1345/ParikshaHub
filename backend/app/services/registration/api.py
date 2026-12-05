@@ -115,7 +115,7 @@ def build_router(
 
     @router.post("/applications", status_code=201, dependencies=[machine_only])
     async def apply(body: NewApplication):
-        """For the scenario runner and operators. Candidates register through /accounts."""
+        """For the scenario runner and operators. Candidates apply from their account."""
         now = await clock.now()
         check_age(body, now)
         token = secrets.token_urlsafe(24)

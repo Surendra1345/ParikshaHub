@@ -96,8 +96,13 @@ services:
     environment:
       DB_POOL_SIZE: "6"
       DB_MAX_OVERFLOW: "0"
-      # No real SMS in a local run, so the one-time code is shown on the screen.
-      DEMO_OTP_ON_SCREEN: ${DEMO_OTP_ON_SCREEN:-true}
+      # The test mail server below, unless .env names a real one.
+      SMTP_HOST: ${SMTP_HOST:-mail}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-ParikshaHub <no-reply@parikshahub.test>}
       DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
@@ -108,6 +113,7 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
+      mail: { condition: service_started }
 
   allocation:
     <<: *service
@@ -274,6 +280,12 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
+
+  mail:
+    # Test mail server: accepts every message and shows it at http://127.0.0.1:8025. Nothing leaves this computer.
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports: ["127.0.0.1:8025:8025"]
 
   messaging:
     # Fake SMS and WhatsApp vendors. Not published to the host.

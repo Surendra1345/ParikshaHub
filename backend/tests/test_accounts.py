@@ -1,15 +1,23 @@
+import re
+from uuid import uuid4
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.services.gateway.proxy import FORWARDED
 from app.services.registration.accounts import (
+    ACCOUNT_HEADER,
     access_key,
+    account_session,
     build_account_router,
     password_hash,
     password_matches,
+    session_account,
 )
 from app.services.registration.api import build_router
 from app.shared.districts import DISTRICTS
+from app.shared.mail import MailUnavailable
 from app.simulators.payment_gateway.main import create_simulator
 from app.tools import preflight
 from tests.test_payments import FakeClock
@@ -30,6 +38,21 @@ APPLICATION = {
     "declaration": True,
 }
 PASSWORD = "demo-password-1"
+EMAIL = "candidate@example.com"
+
+
+class Mailbox:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, str]] = []
+        self.down = False
+
+    async def send(self, to: str, subject: str, text: str) -> None:
+        if self.down:
+            raise MailUnavailable("off")
+        self.sent.append((to, subject, text))
+
+    def code(self) -> str:
+        return re.search(r"\b\d{6}\b", self.sent[-1][2]).group()
 
 
 def test_passwords_are_salted_and_access_keys_are_stable():
@@ -39,20 +62,37 @@ def test_passwords_are_salted_and_access_keys_are_stable():
     assert access_key("s", 1) == access_key("s", 1) != access_key("s", 2)
 
 
-@pytest.mark.integration
-async def test_register_sign_in_lockout_and_reset(sessions):
+def test_the_gateway_passes_the_account_session_on():
+    assert ACCOUNT_HEADER in FORWARDED
+
+
+def test_an_account_session_cannot_be_forged_and_runs_out():
     clock = FakeClock()
+    who = uuid4()
+    session = account_session("s", who, clock.time)
+    assert session_account("s", session, clock.time) == who
+    assert session_account("other", session, clock.time) is None
+    assert session_account("s", session.replace(str(who), str(uuid4())), clock.time) is None
+    for junk in ("", "x", "a.b.c"):
+        assert session_account("s", junk, clock.time) is None
+    clock.advance(hours=9)
+    assert session_account("s", session, clock.time) is None
+
+
+@pytest.mark.integration
+async def test_account_by_email_then_one_application(sessions):
+    clock, mailbox = FakeClock(), Mailbox()
     application = {**APPLICATION, "home_district": DISTRICTS[0], "district_preferences": list(DISTRICTS[:3])}
     app = FastAPI()
     app.include_router(build_router(sessions, clock, None, "callback-secret", "staff-token"))
-    app.include_router(build_account_router(sessions, clock, "key-secret", show_codes=True))
+    app.include_router(build_account_router(sessions, clock, "key-secret", mailbox))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
 
-        async def code() -> str:
+        async def ask(purpose="register", email=EMAIL):
             clock.advance(minutes=1)
-            return (await api.post("/otp", json={"mobile": application["mobile"]})).json()["demo_code"]
+            return await api.post("/accounts/code", json={"email": email, "purpose": purpose})
 
-        # The older endpoint that skips the code and password is for operators only.
+        # The older endpoint that skips the account is for operators only.
         assert (await api.post("/applications", json=application)).status_code == 401
         for token in ("", "guess"):
             refused = await api.post("/applications", json=application, headers={"x-staff-token": token})
@@ -60,55 +100,71 @@ async def test_register_sign_in_lockout_and_reset(sessions):
         machine = {"x-staff-token": "staff-token"}
         assert (await api.post("/applications", json=application, headers=machine)).status_code == 201
 
-        right = await code()
-        assert (await api.post("/otp", json={"mobile": application["mobile"]})).status_code == 429
-        body = {"application": application, "password": PASSWORD, "otp": f"{(int(right) + 1) % 1000000:06d}"}
+        # Nobody applies without signing in.
+        assert (await api.post("/account/application", json=application)).status_code == 401
+
+        mailbox.down = True
+        assert (await ask()).status_code == 503
+        mailbox.down = False
+        assert (await ask()).json() == {"sent": True}  # the code is never in the answer
+        assert (
+            await api.post("/accounts/code", json={"email": EMAIL, "purpose": "register"})
+        ).status_code == 429
+        right = mailbox.code()
+        body = {"email": EMAIL.upper(), "password": PASSWORD, "code": f"{(int(right) + 1) % 1000000:06d}"}
         assert (await api.post("/accounts", json=body)).status_code == 422
-        created = await api.post("/accounts", json={**body, "otp": right})
+        created = await api.post("/accounts", json={**body, "code": right})
         assert created.status_code == 201
-        who = created.json()
-        # A code works once, and the same person cannot register twice.
-        assert (await api.post("/accounts", json={**body, "otp": right})).status_code == 422
-        assert (await api.post("/accounts", json={**body, "otp": await code()})).status_code == 409
+        assert created.json()["email"] == EMAIL and created.json()["application"] is None
+        # A code works once.
+        assert (await api.post("/accounts", json={**body, "code": right})).status_code == 422
+        # Asking again for a taken address looks the same, but the mail carries no code.
+        assert (await ask()).json() == {"sent": True}
+        assert "already have" in mailbox.sent[-1][2] and not re.search(r"\d{6}", mailbox.sent[-1][2])
 
-        def login(password: str):
-            return api.post("/login", json={"registration_no": who["registration_no"], "password": password})
-
-        assert (await login(PASSWORD)).json()["token"] == who["token"]
+        account = {"x-account-token": created.json()["session"]}
+        other_address = {**application, "email": "someone-else@example.com"}
+        applied = await api.post("/account/application", json=other_address, headers=account)
+        assert applied.status_code == 201
+        who = applied.json()
+        assert (await api.post("/account/application", json=application, headers=account)).status_code == 409
         mine = await api.get(
             f"/applications/{who['applicant_id']}", headers={"x-applicant-token": who["token"]}
         )
         assert mine.json()["registration_no"] == who["registration_no"]
+        assert mine.json()["email"] == EMAIL  # the proven address, not the one in the form
+        assert (await api.get("/account", headers=account)).json()["application"] == who
+
+        # The same person cannot apply again from a second account.
+        await ask(email="second@example.com")
+        second = await api.post(
+            "/accounts", json={"email": "second@example.com", "password": PASSWORD, "code": mailbox.code()}
+        )
+        again = await api.post(
+            "/account/application", json=application, headers={"x-account-token": second.json()["session"]}
+        )
+        assert again.status_code == 409
+
+        def login(password: str, email: str = EMAIL):
+            return api.post("/accounts/login", json={"email": email, "password": password})
+
+        assert (await login(PASSWORD)).json()["application"] == who
+        assert (await login(PASSWORD, "nobody@example.com")).status_code == 401
         for _ in range(5):
             assert (await login("wrong-password")).status_code == 401
         assert (await login(PASSWORD)).status_code == 429
         clock.advance(minutes=16)
         assert (await login(PASSWORD)).status_code == 200
 
-        reset = {
-            "registration_no": who["registration_no"],
-            "mobile": application["mobile"],
-            "date_of_birth": application["date_of_birth"],
-            "password": "a-new-password",
-            "otp": await code(),
-        }
-        assert (await api.post("/password-reset", json=reset)).status_code == 200
+        # A reset needs the mailbox. An unknown address gets the same answer and no mail.
+        before = len(mailbox.sent)
+        assert (await ask("reset", "nobody@example.com")).json() == {"sent": True}
+        assert len(mailbox.sent) == before
+        await ask("reset")
+        reset = {"email": EMAIL, "password": "a-new-password", "code": mailbox.code()}
+        assert (await api.post("/accounts/password", json=reset)).json()["application"] == who
         assert (await login(PASSWORD)).status_code == 401
         assert (await login("a-new-password")).status_code == 200
-
-
-async def test_a_server_shows_no_code_and_refuses_a_reset():
-    app = FastAPI()
-    app.include_router(build_account_router(None, None, "key-secret", show_codes=False, allow_reset=False))
-    body = {
-        "registration_no": "PH26-00000000",
-        "mobile": "9000000001",
-        "date_of_birth": "2000-01-15",
-        "password": "a-new-password",
-        "otp": "123456",
-    }
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
-        assert (await api.post("/password-reset", json=body)).status_code == 403
 
 
 def test_the_server_refuses_to_start_with_published_or_weak_secrets():

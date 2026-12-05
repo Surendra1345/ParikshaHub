@@ -48,13 +48,6 @@ services:
     depends_on:
       preflight: { condition: service_completed_successfully }
 
-  registration:
-    environment:
-      # With no real SMS, nobody can register unless the code is shown. Turn on only for a demonstration.
-      DEMO_OTP_ON_SCREEN: ${DEMO_OTP_ON_SCREEN:-false}
-      # A reset rests on the code alone, so it stays off until a real SMS service sends it.
-      PASSWORD_RESET_ENABLED: ${PASSWORD_RESET_ENABLED:-false}
-
   admit-card-worker:
     environment:
       FAULTS_ENABLED: "false"

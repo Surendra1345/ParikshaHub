@@ -3,7 +3,7 @@
   "info": {
     "title": "ParikshaHub",
     "version": "1.0",
-    "description": "All paths go through the gateway (the web app serves it under /api). Staff calls send x-staff-token: a session from /auth/login or the machine token. Candidate calls send x-applicant-token. Gateway and hub specific headers: x-signature (payment callback), x-sha256 (sheet upload, raw body)."
+    "description": "All paths go through the gateway (the web app serves it under /api). Staff calls send x-staff-token: a session from /auth/login or the machine token. Candidate calls send x-applicant-token; account calls send x-account-token. Gateway and hub specific headers: x-signature (payment callback), x-sha256 (sheet upload, raw body)."
   },
   "paths": {
     "/auth/login": {
@@ -87,7 +87,7 @@
     "/registration/applications": {
       "post": {
         "summary": "Apply",
-        "description": "For the scenario runner and operators. Candidates register through /accounts.",
+        "description": "For the scenario runner and operators. Candidates apply from their account.",
         "operationId": "registration_apply_applications_post",
         "parameters": [
           {
@@ -322,10 +322,11 @@
         ]
       }
     },
-    "/registration/otp": {
+    "/registration/accounts/code": {
       "post": {
         "summary": "Send Code",
-        "operationId": "registration_send_code_otp_post",
+        "description": "The answer is the same whether or not the address has an account.",
+        "operationId": "registration_send_code_accounts_code_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -363,13 +364,13 @@
     },
     "/registration/accounts": {
       "post": {
-        "summary": "Register",
-        "operationId": "registration_register_accounts_post",
+        "summary": "Create",
+        "operationId": "registration_create_accounts_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Register"
+                "$ref": "#/components/schemas/NewPassword"
               }
             }
           },
@@ -400,10 +401,10 @@
         ]
       }
     },
-    "/registration/login": {
+    "/registration/accounts/login": {
       "post": {
         "summary": "Login",
-        "operationId": "registration_login_login_post",
+        "operationId": "registration_login_accounts_login_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -439,15 +440,15 @@
         ]
       }
     },
-    "/registration/password-reset": {
+    "/registration/accounts/password": {
       "post": {
         "summary": "Reset",
-        "operationId": "registration_reset_password_reset_post",
+        "operationId": "registration_reset_accounts_password_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Reset"
+                "$ref": "#/components/schemas/NewPassword"
               }
             }
           },
@@ -455,6 +456,110 @@
         },
         "responses": {
           "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/account": {
+      "get": {
+        "summary": "Mine",
+        "operationId": "registration_mine_account_get",
+        "parameters": [
+          {
+            "name": "x-account-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Account-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "registration"
+        ]
+      }
+    },
+    "/registration/account/application": {
+      "post": {
+        "summary": "Apply",
+        "operationId": "registration_apply_account_application_post",
+        "parameters": [
+          {
+            "name": "x-account-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Account-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApplication"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -2045,10 +2150,11 @@
       },
       "Login": {
         "properties": {
-          "registration_no": {
+          "email": {
             "type": "string",
-            "maxLength": 20,
-            "title": "Registration No"
+            "maxLength": 200,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
           },
           "password": {
             "type": "string",
@@ -2058,7 +2164,7 @@
         },
         "type": "object",
         "required": [
-          "registration_no",
+          "email",
           "password"
         ],
         "title": "Login"
@@ -2254,81 +2360,55 @@
         ],
         "title": "NewApplication"
       },
-      "Register": {
+      "NewPassword": {
         "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
+          },
           "password": {
             "type": "string",
             "maxLength": 100,
             "minLength": 8,
             "title": "Password"
           },
-          "otp": {
+          "code": {
             "type": "string",
             "pattern": "^\\d{6}$",
-            "title": "Otp"
-          },
-          "application": {
-            "$ref": "#/components/schemas/NewApplication"
+            "title": "Code"
           }
         },
         "type": "object",
         "required": [
+          "email",
           "password",
-          "otp",
-          "application"
+          "code"
         ],
-        "title": "Register"
-      },
-      "Reset": {
-        "properties": {
-          "password": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 8,
-            "title": "Password"
-          },
-          "otp": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
-            "title": "Otp"
-          },
-          "registration_no": {
-            "type": "string",
-            "maxLength": 20,
-            "title": "Registration No"
-          },
-          "mobile": {
-            "type": "string",
-            "pattern": "^[6-9]\\d{9}$",
-            "title": "Mobile"
-          },
-          "date_of_birth": {
-            "type": "string",
-            "format": "date",
-            "title": "Date Of Birth"
-          }
-        },
-        "type": "object",
-        "required": [
-          "password",
-          "otp",
-          "registration_no",
-          "mobile",
-          "date_of_birth"
-        ],
-        "title": "Reset"
+        "title": "NewPassword"
       },
       "SendCode": {
         "properties": {
-          "mobile": {
+          "email": {
             "type": "string",
-            "pattern": "^[6-9]\\d{9}$",
-            "title": "Mobile"
+            "maxLength": 200,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "register",
+              "reset"
+            ],
+            "title": "Purpose"
           }
         },
         "type": "object",
         "required": [
-          "mobile"
+          "email",
+          "purpose"
         ],
         "title": "SendCode"
       },

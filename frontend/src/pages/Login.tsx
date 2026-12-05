@@ -1,56 +1,87 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { keepCandidate, logIn, resetPassword, type SignedIn } from "../account";
-import { NewPassword, OtpField } from "../components/OtpField";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { createAccount, keepSignIn, logIn, resetPassword, safeNext, savedAccount, type SignedIn } from "../account";
+import { CodeField, NewPassword } from "../components/AccountFields";
+
+type Mode = "signin" | "create" | "reset";
+
+const titles: Record<Mode, string> = {
+  signin: "Sign in",
+  create: "Create your account",
+  reset: "Set a new password",
+};
 
 export function Login() {
   const navigate = useNavigate();
-  const [forgot, setForgot] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("mode");
+  const mode: Mode = asked === "create" || asked === "reset" ? asked : "signin";
+  const next = safeNext(params.get("next"));
   const [error, setError] = useState("");
-  const mobile = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const email = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState("");
+  const [already] = useState(savedAccount);
+  if (already) return <Navigate to={next} replace />;
 
-  function finish(attempt: Promise<SignedIn>) {
-    attempt
-      .then((who) => { keepCandidate(who); navigate("/dashboard"); })
-      .catch((e: Error) => setError(e.message));
+  function change(to: Mode) {
+    setError("");
+    setParams({ ...(to !== "signin" && { mode: to }), ...(params.get("next") && { next }) });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const value = (name: string) => String(data.get(name) ?? "").trim();
-    if (!forgot) return finish(logIn(value("registration_no"), value("password")));
-    if (value("password") !== value("again")) return setError("The two passwords are not the same.");
-    finish(resetPassword({
-      registration_no: value("registration_no"), mobile: value("mobile"),
-      date_of_birth: value("date_of_birth"), password: value("password"), otp: value("otp"),
-    }));
+    const value = (name: string) => String(data.get(name) ?? "");
+    const address = value("email").trim();
+    if (mode !== "signin" && value("password") !== value("again")) {
+      setError("The two passwords are not the same.");
+      return;
+    }
+    const attempt: Promise<SignedIn> =
+      mode === "signin"
+        ? logIn(address, value("password"))
+        : (mode === "create" ? createAccount : resetPassword)(address, value("password"), value("code"));
+    setBusy(true);
+    attempt
+      .then((who) => { keepSignIn(who); navigate(next, { replace: true }); })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
   }
 
   return (
     <>
-      <h1>{forgot ? "Set a new password" : "Candidate sign-in"}</h1>
+      <h1>{titles[mode]}</h1>
+      {next.startsWith("/apply") && (
+        <p className="hero">You need an account to apply. Sign in, or create one with your email address.</p>
+      )}
+      <div className="tabs" role="group" aria-label="Account">
+        <button type="button" aria-pressed={mode === "signin"} onClick={() => change("signin")}>Sign in</button>
+        <button type="button" aria-pressed={mode === "create"} onClick={() => change("create")}>New here? Create account</button>
+      </div>
       {error && <p className="alert" role="alert">{error}</p>}
-      <form className="form" onSubmit={submit} key={forgot ? "reset" : "login"}>
-        <label>Registration number<input name="registration_no" required maxLength={20} placeholder="PH26-XXXXXXXX" /></label>
-        {forgot ? (
+      <form className="form" onSubmit={submit} key={mode}>
+        <label>
+          Email address
+          <input ref={email} name="email" type="email" required maxLength={200} autoComplete="email"
+            defaultValue={typed} onChange={(e) => setTyped(e.target.value)} />
+        </label>
+        {mode === "signin" ? (
+          <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
+        ) : (
           <>
-            <label>Registered mobile number<input ref={mobile} name="mobile" required pattern="[6-9][0-9]{9}" maxLength={10} /></label>
-            <label>Date of birth<input name="date_of_birth" type="date" required /></label>
-            <OtpField mobile={() => mobile.current?.value ?? ""} />
+            <CodeField email={() => email.current?.value ?? ""} purpose={mode === "create" ? "register" : "reset"} />
             <NewPassword />
           </>
-        ) : (
-          <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
         )}
-        <button type="submit">{forgot ? "Save and sign in" : "Sign in"}</button>
-      </form>
-      <p>
-        <button className="secondary" onClick={() => { setForgot(!forgot); setError(""); }}>
-          {forgot ? "Back to sign-in" : "Forgot password"}
+        <button type="submit" disabled={busy}>
+          {mode === "signin" ? "Sign in" : mode === "create" ? "Create account" : "Save and sign in"}
         </button>
-      </p>
-      <p>New candidate? <Link to="/posts">See the posts and apply</Link>.</p>
+      </form>
+      {mode === "signin" && (
+        <p><button type="button" className="secondary" onClick={() => change("reset")}>Forgot password</button></p>
+      )}
+      <p className="muted">Staff do not create accounts here. Use “Staff sign-in” with the login given to you.</p>
     </>
   );
 }

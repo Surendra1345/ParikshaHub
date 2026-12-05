@@ -11,5 +11,9 @@ class WebSettings(RegistrationSettings):
     """Only the web service signs candidates in; the payment worker does not hold the secret."""
 
     candidate_key_secret: str
-    demo_otp_on_screen: bool = False  # shows the code to whoever asked for it
-    password_reset_enabled: bool = True
+    smtp_host: str = "mail"  # the test mail server in Docker
+    smtp_port: int = 1025
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = False
+    mail_from: str = "ParikshaHub <no-reply@parikshahub.test>"

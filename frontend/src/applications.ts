@@ -68,6 +68,12 @@ export function readForm(form: FormData): NewApplication {
   };
 }
 
+/** What the browser cannot check by itself before a step is left. */
+export function stepProblem(step: number, details: NewApplication): string {
+  if (step === 2 && new Set(details.district_preferences).size !== 3) return "Choose three different exam districts.";
+  return "";
+}
+
 /** Label and value pairs, used to review an application before and after submitting. */
 export function summary(
   a: Omit<NewApplication, "declaration">,
