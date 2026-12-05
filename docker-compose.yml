@@ -85,6 +85,9 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -123,6 +126,53 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+  payment-worker:
+    # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.registration.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  payment-gateway:
+    # Simulator. Not published to the host.
+    <<: *service
+    command: ["uvicorn", "--factory", "app.simulators.payment_gateway.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+      CALLBACK_URL: http://gateway:3000/registration/payments/callback
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  scenario:
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.scenario"]
+    environment:
+      GATEWAY_URL: http://gateway:3000
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      payment-gateway: { condition: service_healthy }
 
   web:
     image: parikshahub-web

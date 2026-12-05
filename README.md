@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**The platform starts and the messaging foundation works and is tested. No exam features yet.** This section is updated with every change.
+**Applications and fee payment work, including scenario 1. Seat allocation and later stages are not built yet.** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -15,9 +15,12 @@ A platform that takes a government recruitment exam from application to final se
 | Database migrations (outbox and inbox tables) | Done |
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
 | Test clock and trace ID | Library done; no clock endpoint yet |
-| Web app: home, role pages, live system status | Done; no sign-in or exam actions yet |
-| Workers, simulators, scenario runner, demo data | Not started |
-| Scenarios 1, 2, 4, 7, 10 | Not started |
+| Web app: home, role pages, system status, apply and pay | Done; no sign-in yet |
+| Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
+| Payment gateway simulator and payment worker | Done |
+| Scenario 1 (timeout, repeated and late callback) | Done: automated test and scenario runner |
+| Other simulators, demo data | Not started |
+| Scenarios 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -29,8 +32,16 @@ parikshahub/
 │   │   ├── services/           one folder per service, each started separately
 │   │   │   ├── gateway/
 │   │   │   │   ├── main.py     the gateway app and /status
-│   │   │   │   └── status.py   asks every service whether it is ready
-│   │   │   ├── registration/main.py   applications and payments
+│   │   │   │   ├── status.py   asks every service whether it is ready
+│   │   │   │   └── proxy.py    forwards requests to a service
+│   │   │   ├── registration/       applications and payments
+│   │   │   │   ├── main.py         the service app
+│   │   │   │   ├── api.py          apply, pay, view, gateway callback
+│   │   │   │   ├── payments.py     the fee rules
+│   │   │   │   ├── models.py       applicant, payment, signal and refund tables
+│   │   │   │   ├── gateway_client.py  calls the payment gateway
+│   │   │   │   ├── worker.py       reconciles payments and sends refunds
+│   │   │   │   └── config.py       settings
 │   │   │   ├── allocation/main.py     seats and admit cards
 │   │   │   ├── exam/main.py           sheets and scoring
 │   │   │   ├── results/main.py        publication and lookups
@@ -46,16 +57,22 @@ parikshahub/
 │   │       ├── clock.py        time that tests can move, shared through Redis
 │   │       ├── trace.py        one ID carried across requests and messages
 │   │       ├── logs.py         JSON logs including the trace ID
+│   │       ├── signing.py      signs and checks callbacks
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
+│   │   ├── simulators/payment_gateway/  fake gateway with fault switches
+│   │   └── tools/scenario.py   runs a scenario against the live system
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
 │   │   ├── script.py.mako      template for new migrations
-│   │   └── versions/0001_messaging_tables.py
+│   │   └── versions/
+│   │       ├── shared/         tables every service has
+│   │       └── registration/   tables only registration has
 │   ├── tests/
 │   │   ├── test_app.py             health and readiness behaviour
 │   │   ├── test_gateway_status.py  one dead service does not hide the others
 │   │   ├── test_messaging.py       crashes, duplicates, retries, dead letters
+│   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -70,9 +87,10 @@ parikshahub/
 │   │   ├── theme.css           colours and layout
 │   │   ├── roles.ts            roles and their tasks
 │   │   ├── api.ts              calls the gateway
-│   │   ├── api.test.ts         unit tests for api.ts
+│   │   ├── applications.ts     application and payment calls
+│   │   ├── *.test.ts           unit tests
 │   │   ├── components/Layout.tsx   header, menu and footer
-│   │   └── pages/              Home, RolePage, SystemStatus, NotFound
+│   │   └── pages/              Home, Apply, RolePage, SystemStatus, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -100,7 +118,7 @@ parikshahub/
 | Service | Responsible for |
 |---|---|
 | gateway | Entry point. Login, roles, routing and trace ID (planned) |
-| registration | Applications, fees, waivers, objection payments, refunds (planned) |
+| registration | Applications and fees; waivers, objection payments and their refunds (planned) |
 | allocation | Centres, seats, allocation, admit cards (planned) |
 | exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
 | results | Publication, result lookup, card status, QR checks (planned) |
@@ -123,7 +141,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. The list is empty until the first feature.
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. The list is empty until the first consumer is built.
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -148,6 +166,46 @@ curl http://127.0.0.1:8080/status
 Local defaults work without any configuration. To override them, copy `.env.example` to `.env` **before the first start**; database logins are created only when the volume is new. These defaults are for local use only.
 
 Stop with `docker compose down` (add `-v` to delete all local data).
+
+## Payments
+
+Apply and pay at http://127.0.0.1:5173/apply.
+
+| Request (through the gateway) | Purpose |
+|---|---|
+| `POST /registration/applications` | Apply; returns an application ID and a private token |
+| `POST /registration/applications/{id}/payment` | Start or reuse the fee order (`x-applicant-token`) |
+| `GET /registration/applications/{id}` | Status, orders, gateway messages, refunds (`x-applicant-token`) |
+| `POST /registration/payments/callback` | Used by the gateway; signed with HMAC (`x-signature`) |
+
+How the fee is taken once (invariant 1):
+
+- The database allows one open order and one captured fee per application.
+- An order is saved before the gateway is called. A timeout leaves it pending, and paying again reuses it.
+- Repeated and late callbacks are recorded and change nothing. A failure never undoes a success.
+- The payment worker asks the gateway about open orders after 30 s, 2 min, 10 min, then hourly.
+- A success arriving after a failure is accepted. If another order was already captured, the extra one is refunded once, using the refund ID as the gateway's idempotency key.
+- The first capture saves a `FeeSettled` event in the same transaction.
+
+Scale the worker:
+
+```bash
+docker compose up -d --scale payment-worker=2
+```
+
+## Scenarios
+
+With the stack running:
+
+```bash
+docker compose run --rm --build scenario 1 --seed 42
+```
+
+| Scenario | What happens | Result |
+|---|---|---|
+| 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes (local, and run in CI) |
+
+The runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 
@@ -193,11 +251,16 @@ ruff check . && pytest
 
 ## Known limitations
 
+- There is no sign-in. An application is protected only by its private token, which the web app keeps for the browser tab.
+- One person can submit two applications; duplicates are not detected.
+- Fee waivers, objection payments and a finance screen are not built.
+- Nothing consumes `FeeSettled` yet. Events published before the consumer exists stay in `events.unrouted`.
+- The gateway simulator keeps its orders in memory.
+- Callbacks have a signature but no expiry; repeats are harmless.
 - Alerts are log lines only. Nothing sends them to a person yet.
 - There is no tool yet to replay a dead-letter queue.
 - The broker's limit for messages that crash a consumer is configured but not tested.
 - Published outbox rows are never cleaned up (they are the event history).
-
 - `/ready` checks a service's own database only, not Redis, RabbitMQ or the S3 store.
 - The S3 store has no access control yet. It is not published to the host.
 - SeaweedFS is used as the S3 store because the MinIO images tried could not be pulled.

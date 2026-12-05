@@ -30,4 +30,6 @@ def create_service(name: str) -> FastAPI:
         await publisher.close()
         await database.close()
 
-    return create_app(name, checks={"database": database.check}, on_start=start, on_stop=stop)
+    app = create_app(name, checks={"database": database.check}, on_start=start, on_stop=stop)
+    app.state.sessions = sessions
+    return app

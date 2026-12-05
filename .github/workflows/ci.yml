@@ -46,5 +46,6 @@ jobs:
       - run: curl --fail --silent http://127.0.0.1:8080/status
       - run: curl --fail --silent http://127.0.0.1:5173/api/status
       - run: docker compose run --rm --build tests
+      - run: docker compose run --rm scenario 1 --seed 42
       - if: failure()
         run: docker compose logs --tail 100
