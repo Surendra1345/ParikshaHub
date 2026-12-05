@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { apply, districts, feeState, loadApplication, payFee, type Application, type Credentials } from "../applications";
+import { useCallback, useEffect, useState } from "react";
+import {
+  apply, feeState, loadApplication, payFee, summary,
+  type Application, type Credentials, type NewApplication,
+} from "../applications";
+import { ApplicationForm, Details } from "./ApplicationForm";
 
 const STORAGE = "parikshahub.application";
 
@@ -39,20 +43,9 @@ export function Apply() {
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const preferences = [0, 1, 2].map((i) => String(form.get(`district${i}`)));
-    if (new Set(preferences).size !== 3) {
-      setError("Choose three different districts.");
-      return;
-    }
+  function submit(details: NewApplication) {
     run(async () => {
-      const created = await apply({
-        name: String(form.get("name")),
-        date_of_birth: String(form.get("dob")),
-        district_preferences: preferences,
-      });
+      const created = await apply(details);
       sessionStorage.setItem(STORAGE, JSON.stringify(created));
       setWho(created);
     });
@@ -67,30 +60,17 @@ export function Apply() {
 
   return (
     <>
-      <h1>Application and fee</h1>
+      <h1>Combined Recruitment Examination: application</h1>
       <p className="muted">Demo only. Use made-up details; no real money is charged.</p>
       {error && <p className="alert" role="alert">{error}</p>}
 
-      {!who && (
-        <form className="form" onSubmit={submit}>
-          <label>Full name<input name="name" required maxLength={100} /></label>
-          <label>Date of birth<input name="dob" type="date" required max="2010-12-31" /></label>
-          {[0, 1, 2].map((i) => (
-            <label key={i}>
-              District preference {i + 1}
-              <select name={`district${i}`} defaultValue={districts[i]}>
-                {districts.map((d) => <option key={d}>{d}</option>)}
-              </select>
-            </label>
-          ))}
-          <button type="submit" disabled={busy}>Submit application</button>
-        </form>
-      )}
+      {!who && <ApplicationForm busy={busy} onSubmit={submit} />}
 
       {who && application && (
         <section aria-live="polite">
-          <h2>{application.name}</h2>
+          <h2>Application received</h2>
           <p className="muted">Application number: {who.applicant_id}</p>
+          <h3>Fee</h3>
           {feeState(application) === "paid" && <p><span className="badge ready">Fee paid · application confirmed</span></p>}
           {feeState(application) === "waiting" && (
             <p><span className="badge pending">Waiting for the payment gateway</span> Please do not pay again.</p>
@@ -122,7 +102,9 @@ export function Apply() {
               </table>
             </div>
           )}
-          <button onClick={startAgain}>Start another application</button>
+          <h3>Your details</h3>
+          <Details rows={summary(application)} />
+          <button className="secondary" onClick={startAgain}>Start another application</button>
         </section>
       )}
     </>

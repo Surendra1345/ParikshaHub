@@ -20,6 +20,16 @@ class Applicant(RegistrationBase):
     token_hash: Mapped[str]
     name: Mapped[str]
     date_of_birth: Mapped[date]
+    guardian_name: Mapped[str]
+    gender: Mapped[str]
+    mobile: Mapped[str]
+    email: Mapped[str]
+    address: Mapped[str]
+    pincode: Mapped[str]
+    home_district: Mapped[str]
+    qualification: Mapped[str]
+    needs_wheelchair_access: Mapped[bool]
+    needs_scribe: Mapped[bool]
     district_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     applied_at: Mapped[datetime]
     status: Mapped[str]  # PENDING_FEE | CONFIRMED

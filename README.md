@@ -15,7 +15,7 @@ A platform that takes a government recruitment exam from application to final se
 | Database migrations (outbox and inbox tables) | Done |
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
 | Test clock and trace ID | Library done; no clock endpoint yet |
-| Web app: home, role pages, system status, apply and pay | Done; no sign-in yet |
+| Web app: home, role pages, system status, application form and fee payment | Done; no sign-in yet |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
 | Payment gateway simulator and payment worker | Done |
 | Scenario 1 (timeout, repeated and late callback) | Done: automated test and scenario runner |
@@ -38,6 +38,7 @@ parikshahub/
 │   │   │   │   ├── main.py         the service app
 │   │   │   │   ├── api.py          apply, pay, view, gateway callback
 │   │   │   │   ├── payments.py     the fee rules
+│   │   │   │   ├── districts.py    the 30 fictional districts
 │   │   │   │   ├── models.py       applicant, payment, signal and refund tables
 │   │   │   │   ├── gateway_client.py  calls the payment gateway
 │   │   │   │   ├── worker.py       reconciles payments and sends refunds
@@ -73,6 +74,7 @@ parikshahub/
 │   │   ├── test_gateway_status.py  one dead service does not hide the others
 │   │   ├── test_messaging.py       crashes, duplicates, retries, dead letters
 │   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
+│   │   ├── test_application_form.py  what an application must contain
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -87,10 +89,11 @@ parikshahub/
 │   │   ├── theme.css           colours and layout
 │   │   ├── roles.ts            roles and their tasks
 │   │   ├── api.ts              calls the gateway
-│   │   ├── applications.ts     application and payment calls
+│   │   ├── applications.ts     application data and calls
+│   │   ├── districts.ts        the district list shown in the form
 │   │   ├── *.test.ts           unit tests
 │   │   ├── components/Layout.tsx   header, menu and footer
-│   │   └── pages/              Home, Apply, RolePage, SystemStatus, NotFound
+│   │   └── pages/              Home, Apply, ApplicationForm, RolePage, SystemStatus, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -167,9 +170,20 @@ Local defaults work without any configuration. To override them, copy `.env.exam
 
 Stop with `docker compose down` (add `-v` to delete all local data).
 
-## Payments
+## Application and fee
 
-Apply and pay at http://127.0.0.1:5173/apply.
+Apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
+
+| Section | Asked for |
+|---|---|
+| Personal | Full name, guardian's name, date of birth (18 or older), gender |
+| Contact | Mobile number, email, address, PIN code, home district |
+| Education | Highest qualification |
+| Exam centre | Three different districts in order of preference |
+| Accessibility (optional) | Wheelchair accessible room, scribe |
+| Declaration | Must be ticked |
+
+The server checks the same rules as the form. The districts are 30 fictional names. The minimum age of 18 is an assumption; the brief gives none. `FeeSettled` carries the preferences and accessibility needs for seat allocation.
 
 | Request (through the gateway) | Purpose |
 |---|---|
@@ -251,6 +265,8 @@ ruff check . && pytest
 
 ## Known limitations
 
+- No photo or document upload yet, no upper age limit, and no post preferences.
+- Mobile numbers and email addresses are checked for format only, not verified.
 - There is no sign-in. An application is protected only by its private token, which the web app keeps for the browser tab.
 - One person can submit two applications; duplicates are not detected.
 - Fee waivers, objection payments and a finance screen are not built.

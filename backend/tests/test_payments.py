@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from app.services.registration import payments
 from app.services.registration.api import build_router
+from app.services.registration.districts import DISTRICTS
 from app.services.registration.gateway_client import GatewayUnavailable
 from app.services.registration.models import Applicant, Payment, PaymentSignal, Refund
 from app.shared.models import OutboxEvent
@@ -65,6 +66,16 @@ async def new_applicant(sessions):
         applicant = Applicant(
             token_hash="x",
             name="Demo",
+            guardian_name="Demo Guardian",
+            gender="other",
+            mobile="9000000000",
+            email="candidate@example.com",
+            address="1 Demo Street",
+            pincode="500001",
+            home_district=DISTRICTS[0],
+            qualification="graduate",
+            needs_wheelchair_access=False,
+            needs_scribe=False,
             date_of_birth=date(2000, 1, 1),
             district_preferences=["a", "b", "c"],
             applied_at=datetime.now(UTC),
