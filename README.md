@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**Applications and fee payment work, including scenario 1. Seat allocation and later stages are not built yet.** This section is updated with every change.
+**Applications, fee payment and seat allocation work (scenarios 1 and 2). Admit cards and later stages are not built yet.** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -20,7 +20,9 @@ A platform that takes a government recruitment exam from application to final se
 | Payment gateway simulator and payment worker | Done |
 | Scenario 1 (timeout, repeated and late callback) | Done: automated test and scenario runner |
 | Other simulators, demo data | Not started |
-| Scenarios 2, 4, 7, 10 | Not started |
+| Seat allocation: centres, runs, checks, activation, controller screen | Done |
+| Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
+| Scenarios 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -38,12 +40,18 @@ parikshahub/
 │   │   │   │   ├── main.py         the service app
 │   │   │   │   ├── api.py          apply, pay, view, gateway callback
 │   │   │   │   ├── payments.py     the fee rules
-│   │   │   │   ├── districts.py    the 30 fictional districts
 │   │   │   │   ├── models.py       applicant, payment, signal and refund tables
 │   │   │   │   ├── gateway_client.py  calls the payment gateway
 │   │   │   │   ├── worker.py       reconciles payments and sends refunds
 │   │   │   │   └── config.py       settings
-│   │   │   ├── allocation/main.py     seats and admit cards
+│   │   │   ├── allocation/         seats (admit cards later)
+│   │   │   │   ├── main.py         the service app
+│   │   │   │   ├── api.py          centres, runs, activation (staff only)
+│   │   │   │   ├── allocate.py     the allocation rules, a pure function
+│   │   │   │   ├── runs.py         stores, runs, checks and activates
+│   │   │   │   ├── worker.py       takes in paid candidates and runs allocations
+│   │   │   │   ├── demo.py         seeded made-up centres and candidates
+│   │   │   │   └── models.py       centre, candidate, run and seat tables
 │   │   │   ├── exam/main.py           sheets and scoring
 │   │   │   ├── results/main.py        publication and lookups
 │   │   │   └── notify/main.py         notifications
@@ -59,6 +67,8 @@ parikshahub/
 │   │       ├── trace.py        one ID carried across requests and messages
 │   │       ├── logs.py         JSON logs including the trace ID
 │   │       ├── signing.py      signs and checks callbacks
+│   │       ├── staff.py        staff token check
+│   │       ├── districts.py    the 30 fictional districts
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   │   ├── simulators/payment_gateway/  fake gateway with fault switches
@@ -68,13 +78,15 @@ parikshahub/
 │   │   ├── script.py.mako      template for new migrations
 │   │   └── versions/
 │   │       ├── shared/         tables every service has
-│   │       └── registration/   tables only registration has
+│   │       ├── registration/   tables only registration has
+│   │       └── allocation/     tables only allocation has
 │   ├── tests/
 │   │   ├── test_app.py             health and readiness behaviour
 │   │   ├── test_gateway_status.py  one dead service does not hide the others
 │   │   ├── test_messaging.py       crashes, duplicates, retries, dead letters
 │   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
 │   │   ├── test_application_form.py  what an application must contain
+│   │   ├── test_allocation.py      scenario 2 and the seat rules on random inputs
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -93,7 +105,7 @@ parikshahub/
 │   │   ├── districts.ts        the district list shown in the form
 │   │   ├── *.test.ts           unit tests
 │   │   ├── components/Layout.tsx   header, menu and footer
-│   │   └── pages/              Home, Apply, ApplicationForm, RolePage, SystemStatus, NotFound
+│   │   └── pages/              Home, Apply, ApplicationForm, Allocation, RolePage, SystemStatus, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -122,7 +134,7 @@ parikshahub/
 |---|---|
 | gateway | Entry point. Login, roles, routing and trace ID (planned) |
 | registration | Applications and fees; waivers, objection payments and their refunds (planned) |
-| allocation | Centres, seats, allocation, admit cards (planned) |
+| allocation | Centres, seats and allocation; admit cards (planned) |
 | exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
 | results | Publication, result lookup, card status, QR checks (planned) |
 | notify | SMS, WhatsApp, department notifications (planned) |
@@ -144,7 +156,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. The list is empty until the first consumer is built.
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) and `allocation.run` (AllocationRequested).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -207,6 +219,36 @@ Scale the worker:
 docker compose up -d --scale payment-worker=2
 ```
 
+## Seat allocation
+
+Controller screen: http://127.0.0.1:5173/allocation. It asks for the staff token (`local_staff_only` locally; set `STAFF_TOKEN` anywhere else). Load the demo centres, run the allocation, then activate the run.
+
+Rules (the ordering within groups and the fallback are our assumptions):
+
+1. Candidates needing a wheelchair accessible seat or a scribe are placed first, then everyone else; each group by application time, then ID.
+2. Each gets the first preferred district with a suitable seat, in the least filled centre and shift there, so the three shifts fill evenly.
+3. If all three are full, the nearest other district in the fixed district list is used and the seat is marked as outside the preferences.
+4. A wheelchair user is only ever given an accessible seat. Scribes do not use a seat, but each centre and shift has limited scribe places.
+5. If anyone cannot be seated, the run is `INCOMPLETE` and cannot be activated.
+
+Safety:
+
+- Only candidates whose fee is settled are known to allocation.
+- A run happens in one transaction. If the worker dies, nothing is saved and the run starts again with the same result.
+- The database refuses two candidates in one seat, or two seats for one candidate, within a run. Capacity, accessibility and scribe limits are checked again before activation.
+- Only one run can be active.
+- Each run stores a fingerprint of its input and output, so two runs can be compared.
+
+Measured on an 8 GB Mac with about 3.8 GB given to Docker, 903,001 candidates and 945,000 seats:
+
+| Measure | Result |
+|---|---|
+| Full run (two runs) | 4.6 min and 3.0 min, same fingerprint |
+| Allocation worker memory | about 1 GB at peak (earlier run) |
+| Seated | all; 19,480 outside their preferences |
+
+Scale the worker with `--scale allocation-worker=2`; separate runs then proceed side by side, one run is not split.
+
 ## Scenarios
 
 With the stack running:
@@ -217,9 +259,20 @@ docker compose run --rm --build scenario 1 --seed 42
 
 | Scenario | What happens | Result |
 |---|---|---|
-| 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes (local, and run in CI) |
+| 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes locally |
+| 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
 
-The runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
+```bash
+docker compose run --rm --build scenario 2 --seed 42
+```
+
+Scenario 2 sends 3,000 candidates as events, shuffled and partly repeated. The full size loads them straight into the allocation database and takes about 9 minutes; the data stays until `docker compose down -v`:
+
+```bash
+docker compose run --rm scenario 2 --seed 9 --bulk 900000
+```
+
+Both scenarios also run in CI. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 
@@ -265,12 +318,15 @@ ruff check . && pytest
 
 ## Known limitations
 
+- Candidates whose fee settles after a run need a new run, which moves others too. Adding only the newcomers, and centre cancellation, are not built.
+- Staff screens use one shared token until role sign-in is built.
+- Candidates cannot see their seat yet; that comes with admit cards.
+- `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, no upper age limit, and no post preferences.
 - Mobile numbers and email addresses are checked for format only, not verified.
 - There is no sign-in. An application is protected only by its private token, which the web app keeps for the browser tab.
 - One person can submit two applications; duplicates are not detected.
 - Fee waivers, objection payments and a finance screen are not built.
-- Nothing consumes `FeeSettled` yet. Events published before the consumer exists stay in `events.unrouted`.
 - The gateway simulator keeps its orders in memory.
 - Callbacks have a signature but no expiry; repeats are harmless.
 - Alerts are log lines only. Nothing sends them to a person yet.

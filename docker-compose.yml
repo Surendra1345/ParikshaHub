@@ -19,6 +19,8 @@ services:
     # The startup script is built in, so no host file sharing is needed.
     build: ./docker/postgres
     image: parikshahub-postgres
+    # Large queries need more shared memory than Docker's 64 MB default.
+    shm_size: 256mb
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_admin_only}
       SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-local_service_only}
@@ -97,6 +99,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -126,6 +129,22 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
     depends_on:
       migrate: { condition: service_completed_successfully }
+
+  allocation-worker:
+    # Takes in paid candidates and runs allocations. Scale with --scale allocation-worker=2.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
 
   payment-worker:
     # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
@@ -169,10 +188,15 @@ services:
       GATEWAY_URL: http://gateway:3000
       PAYMENT_GATEWAY_URL: http://payment-gateway:3000
       REDIS_URL: redis://redis:6379/0
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      ALLOCATION_DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
     depends_on:
       gateway: { condition: service_healthy }
       registration: { condition: service_healthy }
       payment-gateway: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      allocation-worker: { condition: service_started }
 
   web:
     image: parikshahub-web

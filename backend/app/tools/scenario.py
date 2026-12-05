@@ -8,13 +8,22 @@ import asyncio
 import os
 import random
 import sys
+import time
 from datetime import timedelta
+from uuid import UUID
 
 import httpx
 from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.services.registration.districts import DISTRICTS
+from app.services.allocation.demo import demo_candidates
+from app.services.allocation.runs import CHECKS
+from app.shared.broker import Publisher
 from app.shared.clock import SharedClock
+from app.shared.districts import DISTRICTS
+from app.shared.events import Event
+from app.shared.trace import use_trace_id
 
 
 class Report:
@@ -29,9 +38,9 @@ class Report:
         )
 
 
-async def scenario_1(seed: int, report: Report) -> None:
+async def scenario_1(args: argparse.Namespace, report: Report) -> None:
     """The gateway times out, then sends the success callback twice, one of them an hour late."""
-    rng = random.Random(seed)
+    rng = random.Random(args.seed)
     clock = SharedClock(Redis.from_url(os.environ["REDIS_URL"]))
     async with (
         httpx.AsyncClient(base_url=os.environ["GATEWAY_URL"], timeout=30) as api,
@@ -94,17 +103,147 @@ async def scenario_1(seed: int, report: Report) -> None:
         report.check("refunds", ledger["refunds"], 0)
 
 
-SCENARIOS = {1: scenario_1}
+async def scenario_2(args: argparse.Namespace, report: Report) -> None:
+    """Seats are allocated: no centre overfilled, needs met, and a rerun gives the same result."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["ALLOCATION_DATABASE_URL"])
+    people = demo_candidates(args.seed, args.bulk or args.applicants)
+    ids = [UUID(p.id) for p in people]
+
+    async def scalar(query: str, **values):
+        async with database.connect() as connection:
+            return await connection.scalar(text(query), values)
+
+    async def present() -> int:
+        return await scalar("SELECT count(*) FROM candidate WHERE applicant_id = ANY(:ids)", ids=ids)
+
+    started = time.monotonic()
+    if args.bulk:
+        print(f"loading {len(people)} paid candidates straight into the allocation database")
+        await bulk_load(database, people)
+    else:
+        print(f"fault: {len(people)} FeeSettled events, shuffled, one in ten sent twice")
+        events = [fee_settled(p) for p in people]
+        events += rng.sample(events, len(events) // 10)
+        rng.shuffle(events)
+        publisher = Publisher(os.environ["RABBITMQ_URL"])
+        for event in events:
+            await publisher.publish(event)
+        await publisher.close()
+    await wait_for(lambda: present(), lambda count: count == len(people), "candidates to arrive")
+    print(f"  candidates ready after {time.monotonic() - started:.1f}s")
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/allocation",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=180,
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        total = await scalar("SELECT count(*) FROM candidate")
+        # 30 centres hold about 63,000 seats; the full 450 hold 9,45,000.
+        count = min(450, max(30, total * 105 // 100 // 2100 + 1))
+        await call("POST", "/centres/demo", json={"seed": args.seed, "count": count})
+
+        async def run() -> dict:
+            started = time.monotonic()
+            run_id = (await call("POST", "/runs"))["run_id"]
+            result = await wait_for(
+                lambda: call("GET", f"/runs/{run_id}"), lambda r: r["status"] != "REQUESTED", "the run"
+            )
+            print(f"  run {run_id[:8]} {result['status']} in {time.monotonic() - started:.1f}s")
+            return result
+
+        first = await run()
+        second = await run()
+        report.check(
+            "run completes with everyone seated", (first["status"], first["unseated"]), ("COMPLETE", 0)
+        )
+        report.check("seated equals paid candidates", first["seated"], total)
+        report.check("rerun has the same input", second["input_hash"], first["input_hash"])
+        report.check("rerun gives the same seats", second["output_hash"], first["output_hash"])
+        await call("POST", f"/runs/{second['id']}/activate")
+
+    active = "run_id = (SELECT id FROM allocation_run WHERE status = 'ACTIVE')"
+    report.check(
+        "invariant 3: one active run",
+        await scalar("SELECT count(*) FROM allocation_run WHERE status = 'ACTIVE'"),
+        1,
+    )
+    report.check(
+        "invariant 3: candidates without exactly one seat",
+        await scalar(
+            f"SELECT count(*) FROM candidate c WHERE (SELECT count(*) FROM assignment WHERE {active} "
+            "AND applicant_id = c.applicant_id) <> 1"
+        )
+        if total <= 100_000
+        else total - await scalar(f"SELECT count(DISTINCT applicant_id) FROM assignment WHERE {active}"),
+        0,
+    )
+    async with database.connect() as connection:
+        for name, query in CHECKS.items():
+            broken = await connection.scalar(text(query), {"run": second["id"]})
+            report.check(f"invariant 2 and needs: {name}", broken, 0)
+    print(f"  seated outside all three preferences: {second['outside_preference']} of {total}")
+    await database.dispose()
+
+
+async def bulk_load(database, people) -> None:
+    columns = "applicant_id, applied_at, district_preferences, needs_wheelchair_access, needs_scribe"
+    async with database.begin() as connection:
+        raw = await connection.get_raw_connection()
+        async with raw.driver_connection.cursor() as cursor:
+            await cursor.execute("CREATE TEMP TABLE incoming (LIKE candidate) ON COMMIT DROP")
+            async with cursor.copy(f"COPY incoming ({columns}) FROM STDIN") as copy:
+                for p in people:
+                    await copy.write_row((p.id, p.applied_at, list(p.preferences), p.wheelchair, p.scribe))
+            await cursor.execute("INSERT INTO candidate SELECT * FROM incoming ON CONFLICT DO NOTHING")
+
+
+def fee_settled(person) -> Event:
+    return Event(
+        type="FeeSettled",
+        occurred_at=person.applied_at,
+        aggregate_id=person.id,
+        trace_id=use_trace_id(),
+        payload={
+            "applicant_id": person.id,
+            "applied_at": person.applied_at.isoformat(),
+            "district_preferences": list(person.preferences),
+            "needs_wheelchair_access": person.wheelchair,
+            "needs_scribe": person.scribe,
+        },
+    )
+
+
+async def wait_for(read, done, what: str, limit: float = 900):
+    deadline = time.monotonic() + limit
+    while True:
+        value = await read()
+        if done(value):
+            return value
+        if time.monotonic() > deadline:
+            raise SystemExit(f"RESULT: FAILED (gave up waiting for {what})")
+        await asyncio.sleep(1)
+
+
+SCENARIOS = {1: scenario_1, 2: scenario_2}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ParikshaHub scenario runner")
     parser.add_argument("scenario", type=int, choices=sorted(SCENARIOS))
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--applicants", type=int, default=3000, help="scenario 2: sent as events")
+    parser.add_argument("--bulk", type=int, help="scenario 2: load this many straight into the database")
     args = parser.parse_args()
     report = Report()
     print(f"scenario {args.scenario}, seed {args.seed}: {SCENARIOS[args.scenario].__doc__}")
-    asyncio.run(SCENARIOS[args.scenario](args.seed, report))
+    asyncio.run(SCENARIOS[args.scenario](args, report))
     print("RESULT: FAILED" if report.failed else "RESULT: PASSED")
     sys.exit(1 if report.failed else 0)
 

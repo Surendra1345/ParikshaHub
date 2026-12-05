@@ -35,7 +35,10 @@ class Subscription:
 
 # Every consumer is listed here. Publishers declare them all, so an event published before
 # its consumer has ever started still waits in that consumer's queue.
-SUBSCRIPTIONS: tuple[Subscription, ...] = ()
+ALLOCATION_INTAKE = Subscription("allocation.intake", ("FeeSettled",))
+ALLOCATION_RUN = Subscription("allocation.run", ("AllocationRequested",))
+
+SUBSCRIPTIONS: tuple[Subscription, ...] = (ALLOCATION_INTAKE, ALLOCATION_RUN)
 
 
 def _dead_letter_to(queue: str) -> dict:

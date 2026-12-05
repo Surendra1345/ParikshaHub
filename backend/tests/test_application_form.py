@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.services.registration.api import NewApplication, age_on
-from app.services.registration.districts import DISTRICTS
+from app.shared.districts import DISTRICTS
 
 VALID = {
     "name": "Demo Candidate",

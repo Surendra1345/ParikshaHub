@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.services.allocation.models import AllocationBase
 from app.services.registration.models import RegistrationBase
 from app.shared.models import Base
 
@@ -34,6 +35,7 @@ async def sessions():
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
             await connection.run_sync(RegistrationBase.metadata.create_all)
+            await connection.run_sync(AllocationBase.metadata.create_all)
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
