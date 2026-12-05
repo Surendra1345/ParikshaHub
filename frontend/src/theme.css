@@ -109,4 +109,6 @@ summary { cursor: pointer; color: var(--blue); font-weight: 600; margin-bottom: 
 .progress li.now { border-color: var(--blue); color: var(--navy); font-weight: 700; }
 .form [data-step] { display: grid; gap: 18px; }
 .form [data-step][hidden] { display: none; }
+.message { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--blue); border-radius: 6px; padding: 0 16px; margin-bottom: 12px; max-width: 640px; }
+.message p { margin: 8px 0; }
 @media print { header, footer, .notice, .skip, button, a.button { display: none !important; } }

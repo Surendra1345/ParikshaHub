@@ -40,6 +40,9 @@ A recruitment examination platform for a fictional state board: application, fee
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
 | How an applicant proves who they are | An account by email address, proved by a mailed code; the mobile number is secondary. Locally the mail goes to a test server | The mobile number is not verified |
+| Mail has no delivery receipt | A notice is mailed once and never retried; the phone channels carry the delivery guarantee | A lost mail is not noticed |
+| Staff logins | Given out, never self-registered: one email per role, passwords from the settings | No person-level accounts or revocation |
+| Exam dates | Not in the brief; fixed made-up dates per shift | Assumption |
 | Result day against signing in | A result page takes registration number and date of birth and asks only the results service, rate limited per address | Weaker than a password |
 | Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
 | Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |

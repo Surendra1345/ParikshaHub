@@ -1,6 +1,8 @@
-from fastapi import Depends, FastAPI
+import pytest
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from app.services.exam.api import actor
 from app.services.gateway import auth
 from app.shared.staff import issue_session, read_session, require_staff
 
@@ -44,12 +46,25 @@ def test_sign_in(monkeypatch):
     monkeypatch.setattr(auth, "FAILURE_DELAY", 0)
     client = guarded()
 
-    def login(username: str, password: str):
-        return client.post("/auth/login", json={"username": username, "password": password})
+    def login(email: str, password: str):
+        return client.post("/auth/login", json={"email": email, "password": password})
 
-    good = login("expert", "pw-for-test")
+    good = login(" Expert@ParikshaHub.test ", "pw-for-test")
     assert good.status_code == 200
     assert get(client, good.json()["session"]) == 200
-    assert login("expert", "wrong").status_code == 401
-    assert login("finance", "").status_code == 401  # no password configured
-    assert login("nobody", "pw-for-test").status_code == 401
+    assert read_session("s", good.json()["session"])["name"] == "expert@parikshahub.test"
+    # Only the board's own domain, and no bare role name.
+    for other in ("expert@example.com", "expert", "expert@parikshahub.test.example.com"):
+        assert login(other, "pw-for-test").status_code == 401
+    assert login("expert@parikshahub.test", "wrong").status_code == 401
+    assert login("finance@parikshahub.test", "").status_code == 401  # no password configured
+    assert login("nobody@parikshahub.test", "pw-for-test").status_code == 401
+
+
+def test_a_decision_is_recorded_under_the_signed_in_person():
+    assert actor({"role": "scanning", "name": "scanning@parikshahub.test"}, "Someone Else") == (
+        "scanning@parikshahub.test"
+    )
+    assert actor({"role": "machine", "scope": None}, "scenario runner") == "scenario runner"
+    with pytest.raises(HTTPException):
+        actor({"role": "machine", "scope": None}, None)

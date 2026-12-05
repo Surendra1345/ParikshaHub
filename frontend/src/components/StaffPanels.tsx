@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { postName, usePosts } from "../posts";
 import { parseKey, staffRequest } from "../staff";
+import { Applicants } from "./Applicants";
 
 /** Loads a page of staff data and refreshes it every few seconds. */
 function useStaffData<T>(session: string, path: string) {
@@ -80,14 +81,14 @@ function HeldSheets({ session }: { session: string }) {
     const value = fields(event);
     send(
       `/exam/sheets/${encodeURIComponent(value("barcode"))}/withdraw`,
-      { reason: value("reason"), officer: value("officer"), note: value("note") },
+      { reason: value("reason"), note: value("note") },
       "Left out of scoring.",
     );
   }
 
   function restore(event: FormEvent<HTMLFormElement>) {
     const value = fields(event);
-    send(`/exam/sheets/${encodeURIComponent(value("barcode"))}/restore`, { officer: value("officer") }, "Restored.");
+    send(`/exam/sheets/${encodeURIComponent(value("barcode"))}/restore`, {}, "Restored.");
   }
 
   return (
@@ -106,7 +107,6 @@ function HeldSheets({ session }: { session: string }) {
             <option value="UNREADABLE">Cannot be read or reviewed</option>
           </select>
         </label>
-        <label>Your name<input name="officer" minLength={2} maxLength={60} required /></label>
         <label>Note<input name="note" maxLength={300} /></label>
         <button type="submit">Leave out</button>
       </form>
@@ -114,7 +114,6 @@ function HeldSheets({ session }: { session: string }) {
       {data && <Table head={["Barcode", "Reason", "Decided by", "Note"]} rows={data.withdrawn.map((s) => [s.barcode, s.reason, s.officer, s.note])} />}
       <form className="form" onSubmit={restore}>
         <label>Barcode to put back<input name="barcode" required /></label>
-        <label>Your name<input name="officer" minLength={2} maxLength={60} required /></label>
         <button type="submit" className="secondary">Put back</button>
       </form>
       <Status text={message} />
@@ -139,6 +138,7 @@ export function Controller({ session }: { session: string }) {
   return (
     <>
       <p><Link to="/allocation" className="button">Seat allocation and admit cards</Link></p>
+      <Applicants session={session} />
       <h2>Result revisions</h2>
       <Problem text={error} />
       {data && (
@@ -205,7 +205,7 @@ export function Scanning({ session }: { session: string }) {
     const value = fields(event);
     send(
       `/exam/sheets/${encodeURIComponent(value("barcode"))}/review`,
-      { answers: value("answers").toUpperCase(), reviewer: value("reviewer") },
+      { answers: value("answers").toUpperCase() },
       "Review saved.",
     );
   }
@@ -226,7 +226,7 @@ export function Scanning({ session }: { session: string }) {
           Answers<input name="answers" minLength={100} maxLength={100} required />
           <small>100 characters: A–D, - for blank, * for more than one mark.</small>
         </label>
-        <label>Your name<input name="reviewer" maxLength={60} required /></label>
+        <p className="muted">The review is recorded under your sign-in.</p>
         <button type="submit">Save review</button>
       </form>
       <Status text={message} />

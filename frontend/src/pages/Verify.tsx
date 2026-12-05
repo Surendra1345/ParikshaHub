@@ -25,7 +25,7 @@ export function Verify() {
           <p><span className={`badge ${result.valid ? "ready" : "unavailable"}`}>{result.valid ? "Valid card" : "Not valid"}</span></p>
           <p>
             {result.valid
-              ? `Centre ${result.centre_id}, shift ${result.shift}, seat ${result.seat_no}`
+              ? `Centre ${result.centre_id}, shift ${result.shift}, seat ${result.seat_no}. ${result.exam_date}, report by ${result.reporting_time}, starts ${result.start_time}.`
               : `Reason: ${result.reason}.`}
           </p>
         </>

@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { savedAccount, savedCandidate, signInFirst, signOut } from "../account";
 import { feeState, loadApplication, payFee, summary, type Application } from "../applications";
 import { AdmitCard } from "../components/AdmitCard";
+import { Messages } from "../components/Messages";
 import { MyResult } from "../components/MyResult";
 import { postName, usePosts } from "../posts";
 import { Details } from "./ApplicationForm";
@@ -144,6 +145,7 @@ export function Dashboard() {
           {fee === "paid" ? <AdmitCard who={who} /> : <p className="muted">Available after the fee is paid.</p>}
           <h2>4. Result</h2>
           {fee === "paid" ? <MyResult who={who} nameOfPost={nameOfPost} /> : <p className="muted">Available after the examination.</p>}
+          {fee === "paid" && <Messages who={who} />}
         </>
       )}
     </>

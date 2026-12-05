@@ -83,6 +83,8 @@ services:
     ports: ["127.0.0.1:8080:3000"]
     environment:
       SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+      # Staff sign in as <role>@STAFF_DOMAIN. There is no staff sign-up.
+      STAFF_DOMAIN: ${STAFF_DOMAIN:-parikshahub.test}
       PASSWORD_CONTROLLER: ${PASSWORD_CONTROLLER:-local_controller}
       PASSWORD_FINANCE: ${PASSWORD_FINANCE:-local_finance}
       PASSWORD_SCANNING: ${PASSWORD_SCANNING:-local_scanning}
@@ -277,8 +279,15 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
       VENDOR_URL: http://messaging:3000
+      SMTP_HOST: ${SMTP_HOST:-mail}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-ParikshaHub <no-reply@parikshahub.test>}
     depends_on:
       migrate: { condition: service_completed_successfully }
+      mail: { condition: service_started }
       rabbitmq: { condition: service_healthy }
 
   mail:

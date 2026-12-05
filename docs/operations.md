@@ -74,7 +74,7 @@ All on one laptop (Apple silicon, 8 GB memory, about 4 GB given to Docker) runni
 
 - **Admit cards are the slowest step.** At about 20 a second, 9 lakh cards take over 12 hours with two workers. They are released days ahead, but a server run needs more workers, and the speed-up has not been measured.
 - **The result lookup target (556 a second on average) has not been shown.** The best run on the laptop reached about two thirds of it while the machine was swapping. It must be measured again on the server, with the load generator on another machine.
-- **9 lakh notices in 30 minutes has not been measured.** The notify worker sends one message at a time and does not yet pace itself to a vendor's limit.
+- **9 lakh notices in 30 minutes has not been measured.** The notify worker sends one message at a time and does not yet pace itself to a vendor's limit. Payment and card-release messages now share that queue, and mail is sent one at a time beside it.
 - Scoring all 9 lakh sheets has not been run.
 
 ## Load test

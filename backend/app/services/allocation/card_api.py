@@ -10,6 +10,7 @@ from app.services.allocation import cards
 from app.services.allocation.card_pdf import signature_matches
 from app.services.allocation.models import AdmitCard, CandidateRow, CentreRow
 from app.services.allocation.runs import Sessions
+from app.shared.schedule import sitting
 from app.shared.storage import Storage
 
 
@@ -40,6 +41,7 @@ def build_card_router(sessions: Sessions, storage: Storage, secret: str) -> APIR
             "centre_id": card.centre_id,
             "shift": card.shift,
             "seat_no": card.seat_no,
+            **sitting(card.shift),
         }
 
     @router.get("/cards/mine/{applicant_id}/pdf")
@@ -61,6 +63,12 @@ def build_card_router(sessions: Sessions, storage: Storage, secret: str) -> APIR
             row = await session.get(AdmitCard, card)
         if row is None or row.status != "ISSUED":
             return {"valid": False, "reason": "this card has been replaced or withdrawn"}
-        return {"valid": True, "centre_id": row.centre_id, "shift": row.shift, "seat_no": row.seat_no}
+        return {
+            "valid": True,
+            "centre_id": row.centre_id,
+            "shift": row.shift,
+            "seat_no": row.seat_no,
+            **sitting(row.shift),
+        }
 
     return router

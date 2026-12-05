@@ -128,6 +128,7 @@ async def apply_signal(
                         if applicant.registration_no
                         else "",
                         "mobile": applicant.mobile,
+                        "email": applicant.email,
                         "district_preferences": applicant.district_preferences,
                         "post_preferences": applicant.post_preferences,
                         "needs_wheelchair_access": applicant.needs_wheelchair_access,

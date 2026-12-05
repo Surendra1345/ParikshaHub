@@ -6,6 +6,8 @@ import asyncio
 import smtplib
 from email.message import EmailMessage
 
+from pydantic_settings import BaseSettings
+
 TIMEOUT = 10
 
 
@@ -37,3 +39,22 @@ class SmtpMailer:
             if self.user:
                 server.login(self.user, self.password)
             server.send_message(message)
+
+
+class MailSettings(BaseSettings):
+    smtp_host: str = "mail"  # the test mail server in Docker
+    smtp_port: int = 1025
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = False
+    mail_from: str = "ParikshaHub <no-reply@parikshahub.test>"
+
+    def mailer(self) -> SmtpMailer:
+        return SmtpMailer(
+            self.smtp_host,
+            self.smtp_port,
+            self.mail_from,
+            self.smtp_user,
+            self.smtp_password,
+            self.smtp_starttls,
+        )

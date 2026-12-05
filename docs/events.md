@@ -25,19 +25,19 @@ Services share no database. They tell each other what happened through RabbitMQ.
 
 | Event | Published by | Consumed by (queue) | Payload |
 |---|---|---|---|
-| `FeeSettled` | registration | allocation (`allocation.intake`), exam (`exam.intake`), notify (`notify.intake`) | applicant_id, name, date_of_birth, token_hash, lookup_hash, mobile, district_preferences, post_preferences, needs_wheelchair_access, needs_scribe, applied_at |
+| `FeeSettled` | registration | allocation (`allocation.intake`), exam (`exam.intake`), notify (`notify.intake`) | applicant_id, name, date_of_birth, token_hash, lookup_hash, mobile, email, district_preferences, post_preferences, needs_wheelchair_access, needs_scribe, applied_at |
 | `AllocationRequested` | allocation | allocation worker (`allocation.run`) | run_id |
 | `AllocationActivated` | allocation | none yet | run_id, seated, output_hash |
 | `AdmitCardsReplaced` | allocation | notify worker (`notify.cards`) | run_id, cards (up to 500: applicant_id, version withdrawn) |
 | `AdmitCardBatchRequested` | allocation | admit card worker (`admitcard.bulk`) | run_id, batch |
-| `AdmitCardsIssued` | allocation | none yet | run_id, batch, count |
+| `AdmitCardsIssued` | admit card worker | notify worker (`notify.cards`) | run_id, batch, count, cards (up to 100: applicant_id, version) |
 | `SheetUploaded` | exam | ingest worker (`ingest.sheet`) | barcode, sha256 |
 | `ScoreBatchRequested` | exam | scoring worker (`scoring.batch`) | key_version, batch, barcodes (up to 500) |
 | `ScoringCompleted` | exam | scoring worker (`scoring.merit`) | key_version |
 | `ResultsPrepared` | exam | results worker (`results.intake`) | revision, reason, release_at, total, rows (up to 500: applicant_id, token_hash, lookup_hash, result) |
 | `ResultPublished` | results | notify worker (`notify.results`) | revision, applicant_ids (up to 500) |
 
-`token_hash` is a SHA-256 of the candidate's access key; the key itself never travels. `lookup_hash` is a SHA-256 of registration number and date of birth, for the result page without sign-in. `FeeSettled` carries name, date of birth and mobile because consumers need them; the broker is not reachable from outside.
+`token_hash` is a SHA-256 of the candidate's access key; the key itself never travels. `lookup_hash` is a SHA-256 of registration number and date of birth, for the result page without sign-in. `FeeSettled` carries name, date of birth, mobile and email because consumers need them; the broker is not reachable from outside.
 
 Events without a consumer today land in `events.unrouted`.
 
@@ -50,4 +50,5 @@ Events without a consumer today land in `events.unrouted`.
 | registration and payment worker | payment gateway (simulated) | Orders, status queries, refunds |
 | payment gateway | registration | Signed callback |
 | notify worker | SMS and WhatsApp vendor (simulated) | Send, ask for receipts |
+| registration and notify worker | mail server (a test server locally) | Account codes and notices |
 | allocation, exam and their workers | S3 storage | Admit cards, sheet images |

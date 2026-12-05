@@ -47,7 +47,7 @@ MERIT = Subscription("scoring.merit", ("ScoringCompleted",))
 RESULTS_INTAKE = Subscription("results.intake", ("ResultsPrepared",))
 NOTIFY_INTAKE = Subscription("notify.intake", ("FeeSettled",))
 NOTIFY_RESULTS = Subscription("notify.results", ("ResultPublished",))
-NOTIFY_CARDS = Subscription("notify.cards", ("AdmitCardsReplaced",))
+NOTIFY_CARDS = Subscription("notify.cards", ("AdmitCardsReplaced", "AdmitCardsIssued"))
 
 SUBSCRIPTIONS: tuple[Subscription, ...] = (
     ALLOCATION_INTAKE,

@@ -16,8 +16,10 @@ from app.services.registration.accounts import (
     session_account,
 )
 from app.services.registration.api import build_router
+from app.services.registration.applicants import build_applicant_router
 from app.shared.districts import DISTRICTS
 from app.shared.mail import MailUnavailable
+from app.shared.staff import issue_session
 from app.simulators.payment_gateway.main import create_simulator
 from app.tools import preflight
 from tests.test_payments import FakeClock
@@ -165,6 +167,39 @@ async def test_account_by_email_then_one_application(sessions):
         assert (await api.post("/accounts/password", json=reset)).json()["application"] == who
         assert (await login(PASSWORD)).status_code == 401
         assert (await login("a-new-password")).status_code == 200
+
+
+@pytest.mark.integration
+async def test_the_controller_finds_applicants_and_nobody_else_can(sessions, monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "s")
+    clock = FakeClock()
+    application = {**APPLICATION, "home_district": DISTRICTS[0], "district_preferences": list(DISTRICTS[:3])}
+    app = FastAPI()
+    app.include_router(build_router(sessions, clock, None, "callback-secret", "staff-token"))
+    app.include_router(build_applicant_router(sessions, "staff-token"))
+    machine = {"x-staff-token": "staff-token"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+        for name, email in (("First Person", "first@example.com"), ("Second_Person", "second@example.com")):
+            clock.advance(minutes=1)
+            body = {**application, "name": name, "email": email}
+            assert (await api.post("/applications", json=body, headers=machine)).status_code == 201
+        assert (await api.get("/staff/applicants")).status_code == 401
+        finance = {"x-staff-token": issue_session("s", "finance")}
+        assert (await api.get("/staff/applicants", headers=finance)).status_code == 403
+
+        controller = {"x-staff-token": issue_session("s", "controller")}
+
+        async def find(**params):
+            return (await api.get("/staff/applicants", params=params, headers=controller)).json()
+
+        everyone = await find()
+        assert (everyone["total"], everyone["paid"], everyone["matching"]) == (2, 0, 2)
+        assert [a["name"] for a in everyone["applicants"]] == ["Second_Person", "First Person"]
+        assert [a["name"] for a in (await find(search="FIRST@"))["applicants"]] == ["First Person"]
+        # A wildcard character typed into the box is only a character.
+        assert (await find(search="%"))["matching"] == 0 and (await find(search="d_P"))["matching"] == 1
+        assert (await find(fee="paid"))["matching"] == 0 and (await find(fee="unpaid"))["matching"] == 2
+        assert (await find(page=2))["applicants"] == []
 
 
 def test_the_server_refuses_to_start_with_published_or_weak_secrets():
