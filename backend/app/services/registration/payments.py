@@ -123,6 +123,7 @@ async def apply_signal(
                         "name": applicant.name,
                         "date_of_birth": applicant.date_of_birth.isoformat(),
                         "token_hash": applicant.token_hash,
+                        "mobile": applicant.mobile,
                         "district_preferences": applicant.district_preferences,
                         "post_preferences": applicant.post_preferences,
                         "needs_wheelchair_access": applicant.needs_wheelchair_access,

@@ -1,0 +1,102 @@
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.services.notify import delivery
+from app.services.notify.models import Notification
+from app.services.results import publication
+from app.shared.consumer import handle_once
+from app.shared.events import Event
+from app.shared.models import OutboxEvent
+from tests.test_payments import FakeClock
+
+NOW = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
+APPLICANTS = [uuid4() for _ in range(5)]
+TOKEN = "token"
+
+
+def event(type, payload):
+    return Event(type=type, occurred_at=NOW, aggregate_id="1", payload=payload, trace_id="t")
+
+
+def prepared(revision, ids, release_at, total):
+    return event(
+        "ResultsPrepared",
+        {
+            "revision": revision,
+            "reason": "key",
+            "release_at": release_at.isoformat(),
+            "total": total,
+            "rows": [
+                {
+                    "applicant_id": str(i),
+                    "token_hash": sha256(TOKEN.encode()).hexdigest(),
+                    "result": {"normalised": f"{revision}.00", "rank": 1},
+                }
+                for i in ids
+            ],
+        },
+    )
+
+
+@pytest.mark.integration
+async def test_nothing_is_visible_before_the_minute_or_before_every_row_arrived(sessions):
+    clock = FakeClock()
+    release = clock.time + timedelta(hours=1)
+    first = prepared(1, APPLICANTS[:3], release, 5)
+    await handle_once(sessions, "r", first, publication.store_rows)
+
+    async def seen(token=TOKEN):
+        return await publication.lookup(sessions, clock, APPLICANTS[0], token)
+
+    assert await seen("guess") is None
+    clock.advance(hours=2)
+    assert await seen() == {"published": False}  # two rows still missing
+    await handle_once(sessions, "r", prepared(1, APPLICANTS[2:], release, 5), publication.store_rows)
+    clock.advance(hours=-1, minutes=-1)
+    assert await seen() == {"published": False}
+    assert await publication.announce_due(sessions, clock) == 0
+    clock.advance(minutes=2)
+    assert (await seen())["revision"] == 1
+    assert await publication.announce_due(sessions, clock) == 5
+    assert await publication.announce_due(sessions, clock) == 0
+
+    await handle_once(sessions, "r", prepared(2, APPLICANTS, clock.time, 5), publication.store_rows)
+    answer = await seen()
+    assert answer["revision"] == 2 and [r["revision"] for r in answer["earlier_revisions"]] == [1]
+    async with sessions() as session:
+        assert len((await session.scalars(select(OutboxEvent))).all()) == 1
+
+
+class LossyVendor:
+    def __init__(self, lose):
+        self.lose = lose  # channels that accept and never deliver
+        self.sends: list[tuple[str, str]] = []
+
+    async def send(self, channel, message_id, to, text):
+        self.sends.append((channel, message_id))
+
+    async def delivered(self, channel, message_id):
+        return (channel, message_id) in self.sends and channel not in self.lose
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("lose", [(), ("whatsapp",), ("whatsapp", "sms")])
+async def test_each_channel_is_used_at_most_once_and_silence_moves_to_the_other(sessions, lose):
+    clock, vendor = FakeClock(), LossyVendor(lose)
+    notice = event("ResultPublished", {"revision": 1, "applicant_ids": [str(i) for i in APPLICANTS]})
+    for consumer in ("n", "n", "other"):  # redelivered, and handled twice
+        await handle_once(sessions, consumer, notice, delivery.queue_notices)
+    for _ in range(4):
+        await delivery.send_once(sessions, clock, vendor)
+        clock.advance(minutes=1)
+        await delivery.check_once(sessions, clock, vendor)
+
+    assert len(vendor.sends) == len(set(vendor.sends)) == len(APPLICANTS) * (1 + min(len(lose), 1))
+    async with sessions() as session:
+        rows = (await session.scalars(select(Notification))).all()
+    delivered = {r.applicant_id for r in rows if r.status == "DELIVERED"}
+    assert len(delivered) == (0 if len(lose) == 2 else len(APPLICANTS))

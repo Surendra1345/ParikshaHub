@@ -10,8 +10,9 @@ import os
 import random
 import sys
 import time
+from dataclasses import replace
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from redis.asyncio import Redis
@@ -21,12 +22,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.services.allocation.card_pdf import signature
 from app.services.allocation.demo import demo_candidates
 from app.services.allocation.runs import CHECKS
+from app.services.exam.marking import mark
 from app.shared.broker import Publisher
 from app.shared.clock import SharedClock
 from app.shared.districts import DISTRICTS
 from app.shared.events import Event
 from app.shared.storage import S3Storage
 from app.shared.trace import use_trace_id
+from app.simulators.scan_hub.sheets import draw, random_answers
 
 
 class Report:
@@ -343,14 +346,352 @@ async def scenario_4(args: argparse.Namespace, report: Report) -> None:
     await database.dispose()
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4}
+async def scenario_7(args: argparse.Namespace, report: Report) -> None:
+    """A hub's uploads break off, arrive damaged and are repeated. No sheet lost or taken twice."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["EXAM_DATABASE_URL"])
+    run = f"{args.seed}-{uuid4().hex[:8]}"
+    batch = f"scenario-{run}"
+    count = args.applicants if args.applicants_given else 300
+    truth = {f"S{run}-{i:05d}": random_answers(rng) for i in range(count)}
+    files = {barcode: draw(barcode, answers) for barcode, answers in truth.items()}
+    torn = rng.sample(sorted(files), 3)  # scanned badly: declared and sent complete, but unreadable
+    good_scans = {barcode: files[barcode] for barcode in torn}
+    for barcode in torn:
+        files[barcode] = files[barcode][: len(files[barcode]) // 2]
+    manifest = {
+        "batch_id": batch,
+        "hub_id": "hub-sim",
+        "sheets": [
+            {"barcode": b, "applicant_id": str(uuid4()), "shift": rng.randrange(1, 4), "sha256": sha(c)}
+            for b, c in files.items()
+        ],
+    }
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/exam",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=60,
+    ) as api:
+
+        async def send(barcode: str, content: bytes, declared: str | None = None) -> int:
+            headers = {"x-sha256": declared or sha(content)}
+            return (await api.post(f"/sheets/{barcode}/image", content=content, headers=headers)).status_code
+
+        async def state() -> dict:
+            response = await api.get(f"/batches/{batch}")
+            response.raise_for_status()
+            return response.json()
+
+        for _ in range(2):
+            (await api.post("/batches", json=manifest)).raise_for_status()
+        order = rng.sample(sorted(files), len(files))
+        first_try = order[: len(order) * 6 // 10]
+        damaged = set(rng.sample(first_try, len(first_try) // 10))
+        print(
+            f"fault: connection drops after {len(first_try)} of {count} files; "
+            f"{len(damaged)} arrive cut short"
+        )
+        answers = []
+        for barcode in first_try:
+            content = files[barcode]
+            if barcode in damaged:
+                answers.append(await send(barcode, content[:100], sha(content)))
+            else:
+                await send(barcode, content)
+        report.check("every damaged file is refused", set(answers), {422})
+        missing = (await state())["missing"]
+        report.check("hub is told what is missing", len(missing), count - len(first_try) + len(damaged))
+        print(
+            "fault: the hub resumes, sending the missing files and half of the others again, several at once"
+        )
+        resend = missing + rng.sample(first_try, len(first_try) // 2) + missing[: len(missing) // 3]
+        rng.shuffle(resend)
+        for start in range(0, len(resend), 8):
+            await asyncio.gather(*(send(b, files[b]) for b in resend[start : start + 8]))
+
+        settled = await wait_for(state, lambda s: not s["counts"].get("UPLOADED"), "sheets to be read", 300)
+        report.check("unreadable scans are asked for again", settled["rescan"], sorted(torn))
+        for barcode in torn:
+            await send(barcode, good_scans[barcode])
+        victim = next(b for b in order if b not in torn)
+        print("fault: a different image arrives for a sheet already received")
+        report.check("conflicting image is refused", await send(victim, draw(victim, "A" * 100)), 409)
+        final = await wait_for(state, lambda s: s["counts"].get("READ") == count, "all sheets read", 300)
+        report.check("nothing missing, unreadable or waiting", final["counts"], {"READ": count})
+
+    async with database.connect() as connection:
+        stored = dict(
+            (
+                await connection.execute(
+                    text("SELECT barcode, answers FROM sheet WHERE batch_id = :b"), {"b": batch}
+                )
+            ).all()
+        )
+        taken = await connection.scalar(
+            text(
+                "SELECT count(*) FROM (SELECT a.barcode FROM upload_attempt a "
+                "JOIN sheet s ON s.barcode = a.barcode "
+                "WHERE s.batch_id = :b AND a.outcome = 'stored' GROUP BY a.barcode HAVING count(*) > 1) x"
+            ),
+            {"b": batch},
+        )
+    report.check("invariant 4: sheets stored", len(stored), count)
+    report.check(
+        "invariant 4: sheets whose answers differ from the paper",
+        sum(stored[b] != truth[b] for b in truth),
+        0,
+    )
+    report.check("sheets accepted twice (only rescans may be)", taken, len(torn))
+    await database.dispose()
+
+
+def sha(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+INDEPENDENT_NORMALISATION = """
+    WITH marks AS (
+        SELECT m.applicant_id, m.shift, m.normalised, s.quarters / 4.0 AS raw
+        FROM merit m JOIN result_revision r ON r.number = m.revision
+        JOIN score s ON s.barcode = m.barcode AND s.key_version = r.key_version
+        WHERE m.revision = :revision),
+    shift AS (SELECT shift, avg(raw) AS mean, stddev_pop(raw) AS sd FROM marks GROUP BY shift),
+    overall AS (SELECT avg(raw) AS mean, stddev_pop(raw) AS sd FROM marks)
+    SELECT count(*) FROM marks JOIN shift USING (shift), overall
+    WHERE abs(marks.normalised - CASE WHEN shift.sd = 0 THEN overall.mean
+        ELSE (marks.raw - shift.mean) / shift.sd * overall.sd + overall.mean END) > 0.0050001
+"""
+
+
+async def scenario_10(args: argparse.Namespace, report: Report) -> None:
+    """The revised key changes 3 answers and drops 1 question; a scoring worker is also killed."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["EXAM_DATABASE_URL"])
+    redis = Redis.from_url(os.environ["REDIS_URL"])
+    clock = SharedClock(redis)
+    run = f"{args.seed}-{uuid4().hex[:8]}"
+    count = args.applicants if args.applicants_given else 1200
+    # Fresh IDs, so the scenario can be run again on the same database.
+    people = [replace(p, id=str(uuid4())) for p in demo_candidates(args.seed, count)]
+    token = f"token-{run}"
+    publisher = Publisher(os.environ["RABBITMQ_URL"])
+    for p in people:
+        event = fee_settled(p)
+        event.payload.update(
+            token_hash=sha(token.encode()), mobile="9000000000", post_preferences=["D01-OF", "D01-JA"]
+        )
+        await publisher.publish(event)
+    await publisher.close()
+
+    async def scalar(query: str, **values):
+        async with database.connect() as connection:
+            return await connection.scalar(text(query), values)
+
+    truth = {f"S{run}-{i:05d}": random_answers(rng) for i in range(count)}
+    files = {barcode: draw(barcode, answers) for barcode, answers in truth.items()}
+    owners = dict(zip(truth, people, strict=True))
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"], headers={"x-staff-token": os.environ["STAFF_TOKEN"]}, timeout=120
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        print(f"uploading {count} answer sheets")
+        order = sorted(files)
+        for start in range(0, count, 500):
+            part = order[start : start + 500]
+            await call(
+                "POST",
+                "/exam/batches",
+                json={
+                    "batch_id": f"s10-{run}-{start}",
+                    "hub_id": "hub-sim",
+                    "sheets": [
+                        {
+                            "barcode": b,
+                            "applicant_id": owners[b].id,
+                            "shift": rng.randrange(1, 4),
+                            "sha256": sha(files[b]),
+                        }
+                        for b in part
+                    ],
+                },
+            )
+        for start in range(0, count, 16):
+            await asyncio.gather(
+                *(
+                    call(
+                        "POST",
+                        f"/exam/sheets/{b}/image",
+                        content=files[b],
+                        headers={"x-sha256": sha(files[b])},
+                    )
+                    for b in order[start : start + 16]
+                )
+            )
+        overview = lambda: call("GET", "/exam/overview")  # noqa: E731
+        await wait_for(overview, lambda o: set(o["sheets"]) == {"READ"}, "every sheet to be read", 600)
+        await wait_for(
+            lambda: scalar(
+                "SELECT count(*) FROM exam_candidate WHERE token_hash = :t", t=sha(token.encode())
+            ),
+            lambda n: n == count,
+            "candidate details",
+        )
+        total = await scalar("SELECT count(*) FROM sheet")
+
+        async def score(answers: list[str], reason: str, crash: bool) -> tuple[int, int]:
+            expected = 1 + len((await overview())["keys"])
+            if crash:
+                await redis.set(f"fault:scoring:{expected}", 2, ex=3600)
+            version = (await call("POST", "/exam/keys", json={"answers": answers, "reason": reason}))[
+                "version"
+            ]
+            started = time.monotonic()
+            done = await wait_for(
+                overview,
+                lambda o: any(r["key_version"] == version for r in o["revisions"]),
+                "the merit list",
+                900,
+            )
+            print(f"  key {version}: merit list after {time.monotonic() - started:.1f}s")
+            return version, next(r["number"] for r in done["revisions"] if r["key_version"] == version)
+
+        provisional = [rng.choice("ABCD") for _ in range(100)]
+        first_key, first = await score(provisional, "provisional key", crash=False)
+        now = await clock.now()
+        await call("POST", f"/exam/revisions/{first}/publish", json={"release_at": now.isoformat()})
+        someone = order[0]
+        path = f"/results/results/{owners[someone].id}"
+        mine = {"x-applicant-token": token}
+
+        async def result():
+            response = await api.get(path, headers=mine)
+            return response.json() if response.status_code == 200 else {}
+
+        await wait_for(result, lambda r: r.get("revision") == first, "the provisional result", 300)
+
+        revised = list(provisional)
+        changed = sorted(rng.sample(range(100), 4))
+        for q in changed[:3]:
+            revised[q] = rng.choice([c for c in "ABCD" if c != provisional[q]])
+        revised[changed[3]] = "X"
+        print(
+            f"fault: scoring workers are killed while rescoring; questions {[q + 1 for q in changed]} change"
+        )
+        key, second = await score(revised, "3 answers corrected, 1 question dropped", crash=True)
+        report.check(
+            "planned worker kills still waiting", max(int(await redis.get(f"fault:scoring:{key}") or 0), 0), 0
+        )
+        report.check(
+            "invariant 4: every sheet scored exactly once with the new key",
+            await scalar("SELECT count(*) FROM score WHERE key_version = :k", k=key),
+            total,
+        )
+        async with database.connect() as connection:
+            scores = (
+                await connection.execute(
+                    text("SELECT barcode, quarters FROM score WHERE key_version = :k AND barcode = ANY(:b)"),
+                    {"k": key, "b": order},
+                )
+            ).all()
+        report.check(
+            "marks that differ from an independent count",
+            sum(q != mark(truth[b], revised).quarters for b, q in scores),
+            0,
+        )
+        report.check(
+            "normalised marks that differ from SQL's own calculation",
+            await scalar(INDEPENDENT_NORMALISATION, revision=second),
+            0,
+        )
+
+        release = await clock.now() + timedelta(hours=1)
+        await call("POST", f"/exam/revisions/{second}/publish", json={"release_at": release.isoformat()})
+        results = create_async_engine(os.environ["RESULTS_DATABASE_URL"])
+
+        async def arrived():
+            async with results.connect() as connection:
+                return await connection.scalar(
+                    text("SELECT received = total FROM publication WHERE revision = :r"), {"r": second}
+                )
+
+        await wait_for(arrived, bool, "the revised rows", 300)
+        report.check(
+            "invariant 6: nothing new visible before the minute", (await result())["revision"], first
+        )
+        print("moving the test clock past the release time")
+        try:
+            await clock.set(release + timedelta(seconds=5))
+            seen = await wait_for(result, lambda r: r.get("revision") == second, "the revised result", 120)
+            report.check(
+                "invariant 7: a numbered revision with its reason",
+                seen["reason"],
+                "3 answers corrected, 1 question dropped",
+            )
+            report.check(
+                "candidate sees why: changed questions",
+                [c["question"] for c in seen["result"]["changes"]],
+                [q + 1 for q in changed],
+            )
+            report.check(
+                "earlier revision still listed", [r["revision"] for r in seen["earlier_revisions"]][0], first
+            )
+            stranger = await api.get(path, headers={"x-applicant-token": "guess"})
+            report.check("invariant 10: someone else's token sees nothing", stranger.status_code, 404)
+
+            notify = create_async_engine(os.environ["NOTIFY_DATABASE_URL"])
+            ids = [UUID(p.id) for p in people]
+
+            async def outcomes() -> tuple[int, int]:
+                """Candidates reached, and candidates both channels failed (listed for follow-up)."""
+                async with notify.connect() as connection:
+                    row = (
+                        await connection.execute(
+                            text(
+                                "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
+                                "SELECT bool_or(status = 'DELIVERED') AS ok, "
+                                "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
+                                "WHERE revision = :r AND applicant_id = ANY(:ids) GROUP BY applicant_id) x"
+                            ),
+                            {"r": second, "ids": ids},
+                        )
+                    ).one()
+                return row[0], row[1]
+
+            # Move time on so overdue receipts are checked and the other channel is tried.
+            deadline = time.monotonic() + 300
+            while sum(await outcomes()) < count and time.monotonic() < deadline:
+                await clock.set(await clock.now() + timedelta(seconds=40))
+                await asyncio.sleep(3)
+            reached, unreachable = await outcomes()
+            print(f"  {reached} reached; {unreachable} lost on both channels")
+            report.check(
+                "invariant 9: every candidate reached or listed as unreachable", reached + unreachable, count
+            )
+            async with httpx.AsyncClient(base_url=os.environ["MESSAGING_URL"]) as vendor:
+                ledger = (await vendor.get("/ledger")).json()
+            report.check("invariant 9: messages sent twice on one channel", ledger["sent_more_than_once"], 0)
+            await notify.dispose()
+        finally:
+            await clock.reset()
+        await results.dispose()
+    await database.dispose()
+
+
+SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4, 7: scenario_7, 10: scenario_10}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ParikshaHub scenario runner")
     parser.add_argument("scenario", type=int, choices=sorted(SCENARIOS))
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--applicants", type=int, help="scenarios 2 and 4: sent as events")
+    parser.add_argument("--applicants", type=int, help="number of candidates or sheets")
     parser.add_argument("--bulk", type=int, help="scenario 2: load this many straight into the database")
     args = parser.parse_args()
     args.applicants_given = args.applicants is not None

@@ -1,0 +1,100 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
+
+from app.services.exam import ingest, scoring
+from app.services.exam.marking import valid_key
+from app.shared.staff import require_staff
+from app.shared.storage import Storage
+
+LARGEST_SHEET = 200_000  # bytes
+
+
+class Review(BaseModel):
+    answers: str = Field(pattern=ingest.ANSWER_PATTERN)
+    reviewer: str = Field(min_length=1, max_length=60)
+
+
+class NewKey(BaseModel):
+    answers: list[str]
+    reason: str = Field(min_length=3, max_length=300)
+
+    @field_validator("answers")
+    @classmethod
+    def whole_key(cls, value: list[str]) -> list[str]:
+        if not valid_key(value):
+            raise ValueError(
+                "give 100 entries: accepted options such as A or AC, or X for a dropped question"
+            )
+        return value
+
+
+class Release(BaseModel):
+    release_at: AwareDatetime
+
+
+def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(require_staff(token))])
+
+    @router.post("/batches", status_code=201)
+    async def declare(manifest: ingest.Manifest):
+        try:
+            await ingest.declare(sessions, manifest)
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+        return {"declared": len(manifest.sheets)}
+
+    @router.get("/batches/{batch_id}")
+    async def state(batch_id: str):
+        try:
+            return await ingest.batch_state(sessions, batch_id)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "batch not found") from error
+
+    @router.post("/sheets/{barcode}/image")
+    async def image(barcode: str, request: Request, x_sha256: str = Header()):
+        content = await request.body()
+        if len(content) > LARGEST_SHEET:
+            raise HTTPException(413, "file too large for an answer sheet")
+        try:
+            return {"outcome": await ingest.receive(sessions, storage, barcode, x_sha256, content)}
+        except ingest.NotFound as error:
+            raise HTTPException(404, "sheet is not in any manifest") from error
+        except ingest.Damaged as error:
+            raise HTTPException(422, "the file arrived damaged; send it again") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+
+    @router.post("/sheets/{barcode}/review")
+    async def review(barcode: str, body: Review):
+        try:
+            await ingest.review(sessions, barcode, body.answers, body.reviewer)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "sheet not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+        return {"status": "READ"}
+
+    @router.get("/overview")
+    async def overview():
+        return await scoring.overview(sessions)
+
+    @router.post("/keys", status_code=202)
+    async def key(body: NewKey):
+        try:
+            return {"version": await scoring.publish_key(sessions, body.answers, body.reason)}
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+
+    @router.post("/revisions/{number}/publish", status_code=202)
+    async def publish(number: int, body: Release):
+        release_at: datetime = body.release_at
+        try:
+            return {"candidates": await scoring.publish_revision(sessions, number, release_at)}
+        except ingest.NotFound as error:
+            raise HTTPException(404, "revision not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+
+    return router

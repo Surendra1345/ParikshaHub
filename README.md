@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**Applications, fee payment, seat allocation and admit cards work (scenarios 1, 2 and 4). Answer sheets and later stages are not built yet.** This section is updated with every change.
+**The path from application to published result works, including all five minimum scenarios (1, 2, 4, 7 and 10).** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -25,7 +25,12 @@ A platform that takes a government recruitment exam from application to final se
 | Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
 | Admit cards: PDF with QR code, batch workers, download, replacement, gate check | Done; no photograph yet |
 | Scenario 4 (workers killed during generation) | Done: automated test and scenario runner |
-| Scenarios 7, 10 | Not started |
+| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; no screen yet |
+| Scenario 7 (broken, damaged and repeated uploads) | Done: automated test and scenario runner |
+| Scoring, revised keys, normalisation, merit list and post selection | Done |
+| Result publication at a set time, with reasons and earlier revisions | Done |
+| Notifications by WhatsApp and SMS with fallback; vendor simulator | Done |
+| Scenario 10 (revised key, with scoring workers killed) | Done: automated test and scenario runner |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -60,9 +65,16 @@ parikshahub/
 │   │   │   │   ├── config.py       settings
 │   │   │   │   ├── demo.py         seeded made-up centres and candidates
 │   │   │   │   └── models.py       centre, candidate, run and seat tables
-│   │   │   ├── exam/main.py           sheets and scoring
-│   │   │   ├── results/main.py        publication and lookups
-│   │   │   └── notify/main.py         notifications
+│   │   │   ├── exam/               sheets, scoring and merit
+│   │   │   │   ├── main.py, api.py, config.py
+│   │   │   │   ├── ingest.py       declares, receives, reads and reviews sheets
+│   │   │   │   ├── sheet_image.py  reads the simplified sheet
+│   │   │   │   ├── ingest_worker.py, scoring_worker.py
+│   │   │   │   ├── marking.py      marking, normalisation and merit (pure)
+│   │   │   │   ├── scoring.py      keys, scoring batches, revisions, publication
+│   │   │   │   └── models.py       batch, sheet and upload attempt tables
+│   │   │   ├── results/            publication.py, api.py, worker.py, models.py
+│   │   │   └── notify/             delivery.py, vendor.py, worker.py, models.py
 │   │   └── shared/             code used by every service
 │   │       ├── app.py          base web app with /health and /ready
 │   │       ├── service.py      a service with its database and outbox relay
@@ -81,7 +93,7 @@ parikshahub/
 │   │       ├── posts.py        departments, posts, duties, vacancies and pay
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
-│   │   ├── simulators/payment_gateway/  fake gateway with fault switches
+│   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets), messaging (SMS and WhatsApp)
 │   │   └── tools/scenario.py   runs a scenario against the live system
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
@@ -89,7 +101,10 @@ parikshahub/
 │   │   └── versions/
 │   │       ├── shared/         tables every service has
 │   │       ├── registration/   tables only registration has
-│   │       └── allocation/     tables only allocation has
+│   │       ├── allocation/     tables only allocation has
+│   │       ├── exam/           tables only exam has
+│   │       ├── results/        tables only results has
+│   │       └── notify/         tables only notify has
 │   ├── tests/
 │   │   ├── test_app.py             health and readiness behaviour
 │   │   ├── test_gateway_status.py  one dead service does not hide the others
@@ -98,6 +113,9 @@ parikshahub/
 │   │   ├── test_application_form.py  what an application must contain
 │   │   ├── test_allocation.py      scenario 2 and the seat rules on random inputs
 │   │   ├── test_admit_cards.py     scenario 4, card replacement, QR signatures
+│   │   ├── test_ingest.py          scenario 7 and invariant 4 on random uploads
+│   │   ├── test_scoring.py         scenario 10, marking and merit rules
+│   │   ├── test_publication.py     release time and notification rules
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -149,7 +167,7 @@ parikshahub/
 | registration | Applications and fees; waivers, objection payments and their refunds (planned) |
 | allocation | Centres, seats, allocation and admit cards |
 | exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
-| results | Publication, result lookup, card status, QR checks (planned) |
+| results | Publication and result lookup from its own copy |
 | notify | SMS, WhatsApp, department notifications (planned) |
 
 ## Stack
@@ -169,7 +187,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) and `admitcard.bulk` (AdmitCardBatchRequested).
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk`, `ingest.sheet`, `exam.intake`, `scoring.batch`, `scoring.merit`, `results.intake`, `notify.intake` and `notify.results` (see `broker.py`).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -284,6 +302,43 @@ docker compose up -d --scale admit-card-worker=4
 
 Measured speed on the 8 GB Mac: about 16 to 23 cards a second with two workers, including two injected crashes. Nine lakh cards at that rate would take over 15 hours, so a full release needs more workers on a larger machine or faster drawing. This is not yet tested.
 
+## Answer sheets
+
+All requests need the staff token.
+
+| Request (through the gateway) | Purpose |
+|---|---|
+| `POST /exam/batches` | The hub declares its sheets with a SHA-256 for each file |
+| `POST /exam/sheets/{barcode}/image` | Send one file (`x-sha256`) |
+| `GET /exam/batches/{id}` | What is missing, needs a new scan, or waits for review |
+| `POST /exam/sheets/{barcode}/review` | A person enters the answers of a doubtful sheet |
+
+- A damaged file is refused; a repeated file changes nothing.
+- After a broken connection the hub asks what is missing and sends only that.
+- A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
+- The ingest worker reads each sheet once. Faint marks go to a person.
+- The sheet is a simplified image with one fixed cell for each of 100 questions and 4 options. Real scanning is out of scope.
+
+## Scoring, publication and notices
+
+| Request (through the gateway) | Who | Purpose |
+|---|---|---|
+| `POST /exam/keys` | staff | Publish an answer key (100 entries: `A`, `AC`, or `X` for dropped) and score every sheet |
+| `GET /exam/overview` | staff | Sheets, keys, merit list revisions |
+| `POST /exam/revisions/{n}/publish` | staff | Send a revision for publication with `release_at` |
+| `GET /results/results/{id}` | candidate (`x-applicant-token`) | Result, why it changed, earlier revisions |
+| `GET /notify/counts`, `GET /notify/unreached` | staff | Delivery state and the helpdesk list |
+
+Rules:
+
+- Marks are whole quarter-marks: +1, −0.25, 0. A dropped question gives +1 to everyone; several accepted options all count; marking two options is wrong.
+- Normalised = (raw − shift mean) / shift deviation × overall deviation + overall mean, rounded half up to 2 places. Population deviation; absentees excluded; a shift with no spread gets the overall mean. These choices are assumptions.
+- Ties: fewer wrong answers, then earlier date of birth, then ID. Posts are filled down the merit list by preference.
+- Each score names the image hash and key version; each revision stores the statistics used.
+- A revision can be published only if it uses the latest key and every declared sheet is scored. Nothing is visible before the release time or until all its rows have arrived. A correction is a new numbered revision with a reason.
+- Results keeps its own copy, so lookups do not depend on scoring.
+- Each candidate gets at most one message per channel and revision. A message is marked before the vendor is called; without a receipt the other channel is tried; if both fail the candidate is listed for follow-up.
+
 ## Scenarios
 
 With the stack running:
@@ -297,6 +352,8 @@ docker compose run --rm --build scenario 1 --seed 42
 | 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes locally |
 | 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
 | 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
+| 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
+| 10 | Revised key changes 3 answers and drops 1, scoring workers killed | Passes locally |
 
 ```bash
 docker compose run --rm --build scenario 2 --seed 42
@@ -314,7 +371,15 @@ docker compose run --rm --build scenario 4 --seed 42
 
 Scenario 4 really kills the worker process halfway through a batch, using a fault switch that must be off on a public server (`FAULTS_ENABLED=false`). It makes cards for every stored candidate, so it refuses to run if more than 50,000 are stored.
 
-CI is set up to run all three. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
+```bash
+docker compose run --rm --build scenario 7 --seed 42
+```
+
+```bash
+docker compose run --rm --build scenario 10 --seed 42
+```
+
+Scenarios 7 and 10 expect all earlier sheets to have been read; a scenario 7 run that fails midway needs `docker compose down -v`. CI is set up to run all of them. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 

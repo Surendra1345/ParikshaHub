@@ -1,0 +1,292 @@
+"""Scoring a published key, building the merit list, and handing a revision to publication.
+
+KeyPublished -> ScoreBatchRequested (one per batch) -> ScoringCompleted -> merit revision.
+Each step is one transaction behind a queue, so a worker that dies leaves nothing half done.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import func, insert, select, text
+from sqlalchemy.dialects.postgresql import insert as upsert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.exam.ingest import Conflict, NotFound, Sessions
+from app.services.exam.marking import Scored, mark, merit, question_quarters
+from app.services.exam.models import AnswerKey, ExamCandidate, Merit, Revision, Score, ScoringBatch, Sheet
+from app.shared.events import Event
+from app.shared.outbox import add_event
+
+log = logging.getLogger("parikshahub.scoring")
+
+BATCH = 500
+CHUNK = 500
+
+
+async def record_candidate(session: AsyncSession, event: Event) -> None:
+    """FeeSettled consumer."""
+    data = event.payload
+    await session.execute(
+        upsert(ExamCandidate)
+        .values(
+            applicant_id=UUID(data["applicant_id"]),
+            date_of_birth=data.get("date_of_birth", ""),
+            post_preferences=data.get("post_preferences", []),
+            token_hash=data.get("token_hash", ""),
+        )
+        .on_conflict_do_nothing()
+    )
+
+
+async def _unready(session: AsyncSession) -> int:
+    return await session.scalar(select(func.count()).select_from(Sheet).where(Sheet.status != "READ"))
+
+
+async def publish_key(sessions: Sessions, answers: list[str], reason: str) -> int:
+    """Saves the next key version and asks for every sheet to be scored with it."""
+    async with sessions.begin() as session:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.key'))"))
+        waiting = await _unready(session)
+        if waiting:
+            raise Conflict(f"{waiting} declared sheets are not read yet")
+        barcodes = list(await session.scalars(select(Sheet.barcode).order_by(Sheet.barcode)))
+        if not barcodes:
+            raise Conflict("there are no sheets to score")
+        version = 1 + await session.scalar(select(func.coalesce(func.max(AnswerKey.version), 0)))
+        session.add(
+            AnswerKey(version=version, answers=answers, reason=reason, published_at=datetime.now(UTC))
+        )
+        await session.flush()
+        for batch, start in enumerate(range(0, len(barcodes), BATCH)):
+            session.add(ScoringBatch(key_version=version, batch=batch, done=False))
+            add_event(
+                session,
+                "ScoreBatchRequested",
+                str(version),
+                {"key_version": version, "batch": batch, "barcodes": barcodes[start : start + BATCH]},
+            )
+        return version
+
+
+def make_batch_scorer(before_save: Callable[[int], Awaitable[None]] | None = None):
+    """ScoreBatchRequested consumer."""
+
+    async def handle(session: AsyncSession, event: Event) -> None:
+        version, number = event.payload["key_version"], event.payload["batch"]
+        key = await session.get_one(AnswerKey, version)
+        sheets = (
+            await session.scalars(
+                select(Sheet).where(Sheet.barcode.in_(event.payload["barcodes"]), Sheet.status == "READ")
+            )
+        ).all()
+        rows = []
+        for sheet in sheets:
+            m = mark(sheet.answers, key.answers)
+            rows.append(
+                {
+                    "barcode": sheet.barcode,
+                    "key_version": version,
+                    "image_sha256": sheet.stored_sha256,
+                    "correct": m.correct,
+                    "wrong": m.wrong,
+                    "blank": m.blank,
+                    "dropped": m.dropped,
+                    "quarters": m.quarters,
+                }
+            )
+        if rows:
+            await session.execute(upsert(Score).on_conflict_do_nothing(), rows)
+        if before_save:
+            await before_save(version)
+        # One batch at a time from here, so exactly one of them sees the last one finish.
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.batch'))"))
+        batch = await session.get_one(ScoringBatch, (version, number))
+        if batch.done:
+            return
+        batch.done = True
+        await session.flush()
+        left = await session.scalar(
+            select(func.count())
+            .select_from(ScoringBatch)
+            .where(ScoringBatch.key_version == version, ~ScoringBatch.done)
+        )
+        if left == 0:
+            add_event(session, "ScoringCompleted", str(version), {"key_version": version})
+
+    return handle
+
+
+async def build_revision(session: AsyncSession, event: Event) -> None:
+    """ScoringCompleted consumer: normalises every score for this key and ranks the candidates."""
+    version = event.payload["key_version"]
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.revision'))"))
+    if await session.scalar(select(Revision.number).where(Revision.key_version == version)):
+        return
+    key = await session.get_one(AnswerKey, version)
+    rows = (
+        await session.execute(
+            select(Sheet, Score, ExamCandidate)
+            .join(Score, (Score.barcode == Sheet.barcode) & (Score.key_version == version))
+            .outerjoin(ExamCandidate, ExamCandidate.applicant_id == Sheet.applicant_id)
+        )
+    ).all()
+    scored = [
+        Scored(
+            str(sheet.applicant_id),
+            sheet.shift,
+            score.quarters,
+            score.wrong,
+            person.date_of_birth if person else "",
+            tuple(person.post_preferences) if person else (),
+        )
+        for sheet, score, person in rows
+    ]
+    ranked, stats = await asyncio.to_thread(merit, scored)
+    number = 1 + await session.scalar(select(func.coalesce(func.max(Revision.number), 0)))
+    session.add(
+        Revision(
+            number=number,
+            key_version=version,
+            reason=key.reason,
+            created_at=datetime.now(UTC),
+            statistics=stats,
+            candidates=len(ranked),
+        )
+    )
+    await session.flush()
+    sheet_of = {str(sheet.applicant_id): sheet for sheet, _, _ in rows}
+    if ranked:
+        await session.execute(
+            insert(Merit),
+            [
+                {
+                    "revision": number,
+                    "applicant_id": UUID(r.applicant_id),
+                    "barcode": sheet_of[r.applicant_id].barcode,
+                    "shift": sheet_of[r.applicant_id].shift,
+                    "normalised": r.normalised,
+                    "rank": r.rank,
+                    "post": r.post,
+                }
+                for r in ranked
+            ],
+        )
+
+
+def _changes(answers: str, old: list[str], new: list[str]) -> list[dict]:
+    """Why a mark moved: every question whose accepted answers changed."""
+    return [
+        {
+            "question": index + 1,
+            "your_answer": answer,
+            "old_key": before,
+            "new_key": after,
+            "change": (question_quarters(answer, after) - question_quarters(answer, before)) / 4,
+        }
+        for index, (answer, before, after) in enumerate(zip(answers, old, new, strict=True))
+        if before != after
+    ]
+
+
+async def publish_revision(sessions: Sessions, number: int, release_at: datetime) -> int:
+    """Invariant 6: only a complete merit list on the latest key, with every sheet scored, may go out."""
+    async with sessions.begin() as session:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.key'))"))
+        revision = await session.get(Revision, number, with_for_update=True)
+        if revision is None:
+            raise NotFound
+        if revision.release_at is not None:
+            if revision.release_at == release_at:
+                return revision.candidates
+            raise Conflict("this revision was already sent for publication")
+        latest = await session.scalar(select(func.max(AnswerKey.version)))
+        if revision.key_version != latest:
+            raise Conflict("a newer answer key exists")
+        sheets = await session.scalar(select(func.count()).select_from(Sheet))
+        if await _unready(session) or sheets != revision.candidates:
+            raise Conflict("not every declared sheet is scored in this revision")
+        revision.release_at = release_at
+
+        key = await session.get_one(AnswerKey, revision.key_version)
+        previous = await session.scalar(
+            select(Revision)
+            .where(Revision.number < number, Revision.release_at.is_not(None))
+            .order_by(Revision.number.desc())
+            .limit(1)
+        )
+        old_key = (await session.get_one(AnswerKey, previous.key_version)).answers if previous else None
+        rows = (
+            await session.execute(
+                select(Merit, Sheet, Score, ExamCandidate.token_hash)
+                .join(Sheet, Sheet.barcode == Merit.barcode)
+                .join(Score, (Score.barcode == Merit.barcode) & (Score.key_version == revision.key_version))
+                .outerjoin(ExamCandidate, ExamCandidate.applicant_id == Merit.applicant_id)
+                .where(Merit.revision == number)
+                .order_by(Merit.rank)
+            )
+        ).all()
+        views = [
+            {
+                "applicant_id": str(m.applicant_id),
+                "token_hash": token_hash or "",
+                "result": {
+                    "rank": m.rank,
+                    "normalised": str(m.normalised),
+                    "raw": score.quarters / 4,
+                    "correct": score.correct,
+                    "wrong": score.wrong,
+                    "blank": score.blank,
+                    "dropped": score.dropped,
+                    "shift": m.shift,
+                    "post": m.post,
+                    "key_version": revision.key_version,
+                    "image_sha256": score.image_sha256,
+                    "shift_statistics": revision.statistics[str(m.shift)],
+                    "overall_statistics": revision.statistics["overall"],
+                    "changes": _changes(sheet.answers, old_key, key.answers) if old_key else [],
+                },
+            }
+            for m, sheet, score, token_hash in rows
+        ]
+        header = {
+            "revision": number,
+            "reason": revision.reason,
+            "release_at": release_at.isoformat(),
+            "total": len(views),
+        }
+        for start in range(0, len(views), CHUNK):
+            add_event(
+                session, "ResultsPrepared", str(number), {**header, "rows": views[start : start + CHUNK]}
+            )
+        return len(views)
+
+
+async def overview(sessions: Sessions) -> dict:
+    async with sessions() as session:
+        sheets = dict(
+            (await session.execute(select(Sheet.status, func.count()).group_by(Sheet.status))).all()
+        )
+        keys = (await session.scalars(select(AnswerKey).order_by(AnswerKey.version))).all()
+        scored = dict(
+            (await session.execute(select(Score.key_version, func.count()).group_by(Score.key_version))).all()
+        )
+        revisions = (await session.scalars(select(Revision).order_by(Revision.number))).all()
+    return {
+        "sheets": sheets,
+        "keys": [
+            {"version": k.version, "reason": k.reason, "scored": scored.get(k.version, 0)} for k in keys
+        ],
+        "revisions": [
+            {
+                "number": r.number,
+                "key_version": r.key_version,
+                "candidates": r.candidates,
+                "reason": r.reason,
+                "release_at": r.release_at,
+            }
+            for r in revisions
+        ],
+    }
