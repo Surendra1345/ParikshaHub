@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**The platform starts and each service answers health checks. No exam features yet.** This section is updated with every change.
+**The platform starts and the messaging foundation works and is tested. No exam features yet.** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -13,7 +13,9 @@ A platform that takes a government recruitment exam from application to final se
 | One database and login per service | Done, checked by a script |
 | CI (lint, tests, stack start) | Added |
 | Database migrations (outbox and inbox tables) | Done |
-| Messaging, workers, simulators, web app, demo data | Not started |
+| Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
+| Test clock and trace ID | Library done; no clock endpoint yet |
+| Workers, simulators, scenario runner, web app, demo data | Not started |
 | Scenarios 1, 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
@@ -34,7 +36,15 @@ parikshahub/
 │   │   │   └── notify/main.py         notifications
 │   │   └── shared/             code used by every service
 │   │       ├── app.py          base web app with /health and /ready
+│   │       ├── service.py      a service with its database and outbox relay
 │   │       ├── config.py       settings read and checked with Pydantic
+│   │       ├── events.py       the versioned message envelope
+│   │       ├── outbox.py       saves events with data, then publishes them
+│   │       ├── broker.py       RabbitMQ queues, retry queues, dead-letter queues
+│   │       ├── consumer.py     handles each message once, retries failures
+│   │       ├── clock.py        time that tests can move, shared through Redis
+│   │       ├── trace.py        one ID carried across requests and messages
+│   │       ├── logs.py         JSON logs including the trace ID
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   ├── migrations/             Alembic database changes
@@ -43,7 +53,10 @@ parikshahub/
 │   │   └── versions/0001_messaging_tables.py
 │   ├── tests/
 │   │   ├── test_app.py             health and readiness behaviour
-│   │   └── test_gateway_status.py  one dead service does not hide the others
+│   │   ├── test_gateway_status.py  one dead service does not hide the others
+│   │   ├── test_messaging.py       crashes, duplicates, retries, dead letters
+│   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
+│   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
 │   ├── alembic.ini             Alembic settings
 │   ├── pyproject.toml          test and lint settings
@@ -83,6 +96,20 @@ Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, Sea
 
 **Departure from the brief:** the brief lists Node.js, Express, TypeScript, and Prisma or Drizzle. This backend uses Python instead. A question about this has been sent to the organisers.
 
+## Messaging
+
+```
+service: change data + outbox row, one transaction
+relay:   outbox -> RabbitMQ (confirmed) -> mark published
+consumer: inbox row + effect, one transaction -> acknowledge
+failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
+```
+
+- Delivery is at least once; the inbox makes a repeat harmless.
+- An event with no subscriber is kept in `events.unrouted`.
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. The list is empty until the first feature.
+- Event order is not guaranteed; consumers must use `sequence`.
+
 ## Run it
 
 Only Docker (with Compose) is needed.
@@ -117,6 +144,8 @@ With the stack running, check that no service can reach another's database:
 ./docker/check-isolation.sh
 ```
 
+The messaging tests need the Docker services, so they are skipped outside the command above.
+
 Without Docker, using a virtual environment (Python 3.13):
 
 ```bash
@@ -132,6 +161,11 @@ ruff check . && pytest
 ```
 
 ## Known limitations
+
+- Alerts are log lines only. Nothing sends them to a person yet.
+- There is no tool yet to replay a dead-letter queue.
+- The broker's limit for messages that crash a consumer is configured but not tested.
+- Published outbox rows are never cleaned up (they are the event history).
 
 - `/ready` checks a service's own database only, not Redis, RabbitMQ or the S3 store.
 - The S3 store has no access control yet. It is not published to the host.
