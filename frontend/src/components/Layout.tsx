@@ -1,6 +1,9 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { savedAccount } from "../account";
 
 export function Layout() {
+  useLocation(); // the menu is read again after signing in or out
+  const signedIn = savedAccount() !== null;
   return (
     <>
       <a className="skip" href="#content">Skip to content</a>
@@ -16,8 +19,8 @@ export function Layout() {
           </Link>
           <nav aria-label="Main">
             <NavLink to="/" end>Home</NavLink>
-            <NavLink to="/roles/candidate">Candidate</NavLink>
-            <NavLink to="/dashboard">My application</NavLink>
+            <NavLink to="/posts">Posts</NavLink>
+            {signedIn ? <NavLink to="/dashboard">My account</NavLink> : <NavLink to="/login">Sign in</NavLink>}
             <NavLink to="/result">Result</NavLink>
             <NavLink to="/staff">Staff sign-in</NavLink>
             <NavLink to="/status">System status</NavLink>

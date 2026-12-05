@@ -99,4 +99,14 @@ button:disabled { opacity: 0.6; cursor: default; }
 .details dd { white-space: pre-line; }
 .card-action { color: var(--blue); font-weight: 600; }
 summary { cursor: pointer; color: var(--blue); font-weight: 600; margin-bottom: 10px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.tabs button { margin: 0; background: var(--surface); color: var(--blue); border: 1px solid var(--blue); }
+.tabs button[aria-pressed="true"] { background: var(--blue); color: #fff; }
+.progress { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; counter-reset: part; }
+.progress li { counter-increment: part; flex: 1 1 180px; padding: 8px 4px; border-bottom: 4px solid var(--line); color: var(--muted); }
+.progress li::before { content: counter(part) ". "; font-weight: 700; }
+.progress li.done { border-color: var(--ok); color: var(--ok); }
+.progress li.now { border-color: var(--blue); color: var(--navy); font-weight: 700; }
+.form [data-step] { display: grid; gap: 18px; }
+.form [data-step][hidden] { display: none; }
 @media print { header, footer, .notice, .skip, button, a.button { display: none !important; } }

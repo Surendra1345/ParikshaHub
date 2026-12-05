@@ -43,6 +43,7 @@ A platform that takes a government recruitment exam from application to final se
 | Load test of result lookups | Done; target not yet shown, see operations |
 | Solution, events, API and operations documents | Done |
 | Result page without sign-in, for result day | Done |
+| Applicant accounts by email, with a four-step application | Done |
 | Sheets accepted only for paid candidates; absent, lost or unreadable sheets can be left out | Done; attendance records not built |
 | Scenario 3 (a centre cancels): seats and cards of everyone else kept | Done: automated test and scenario runner |
 | Server settings: refuses published secrets, fault switches off | Done |
@@ -225,6 +226,7 @@ curl http://127.0.0.1:8080/status
 | Web app | http://127.0.0.1:5173 |
 | Gateway | http://127.0.0.1:8080 |
 | RabbitMQ screen | http://127.0.0.1:15672 |
+| Test mail inbox | http://127.0.0.1:8025 |
 | PostgreSQL | 127.0.0.1:5433 |
 
 Local defaults work without any configuration. To override them, copy `.env.example` to `.env` **before the first start**; database logins are created only when the volume is new. These defaults are for local use only.
@@ -242,19 +244,19 @@ docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build 
 - Nothing starts while a secret is missing, short or still an example value (`docker compose logs preflight` names it).
 - Fault switches are off.
 - The web app listens on `127.0.0.1:5173` for a TLS proxy to forward to. `WEB_ADDRESS=0.0.0.0:80` publishes it directly, without TLS.
-- One-time codes and password reset are off. With no real SMS, set `DEMO_OTP_ON_SCREEN=true` for a demonstration, or nobody can register. Leave `PASSWORD_RESET_ENABLED=false`: with codes on screen, a reset would let anyone who knows a candidate's details take the account.
+- Account codes go by mail. Without `SMTP_HOST` in `.env` they stay in the test mail server, readable only on that machine (port 8025), so set a real mail server before anyone else registers.
 - Database passwords take effect only when the volume is new.
 
 ## Application and fee
 
-See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, verifies the mobile number, sets a password and pays from the dashboard.
+See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply at http://127.0.0.1:5173/apply, after signing in. The form has four steps (personal; contact and education; posts and districts; review); the fee is paid from the account page.
 
 The catalogue has 40 departments, 120 posts and 3,200 vacancies, each with duties, minimum qualification and pay. All of it is made up (`GET /registration/posts`). An applicant chooses one to five posts in order of preference and only those the qualification allows; the server checks this too.
 
 | Section | Asked for |
 |---|---|
 | Personal | Full name, guardian's name, date of birth (18 or older), gender |
-| Contact | Mobile number, email, address, PIN code, home district |
+| Contact | Email (the account's, already filled in), mobile number, address, PIN code, home district |
 | Education | Highest qualification |
 | Posts | One to five, in order of preference |
 | Exam centre | Three different districts in order of preference |
@@ -285,21 +287,25 @@ Scale the worker:
 docker compose up -d --scale payment-worker=2
 ```
 
-## Candidate accounts, payment page and dashboard
+## Applicant accounts, payment page and account page
 
-1. Choose a post, fill in the application, then verify the mobile number with a one-time code and set a password. The portal issues a registration number (`PH26-…`).
-2. Sign in later at `/login` from any device. Five wrong passwords lock the account for 15 minutes. A forgotten password is reset with the registration number, mobile, date of birth and a new code.
+1. Anyone can browse the posts. Applying asks the visitor to sign in or create an account with an email address: a 6-digit code is mailed, then a password is chosen. **In a local run no mail leaves the computer: read it at http://127.0.0.1:8025.**
+2. One account holds one application, which gets a registration number (`PH26-…`). Sign in later at `/login` from any device. Five wrong passwords lock the account for 15 minutes; a forgotten password is reset with a mailed code.
 3. `/dashboard` shows the application, fee, admit card and result, and says what each is waiting for.
 4. **Pay ₹500** opens a simulated gateway page (`/pay/…`): choose a method, then approve, decline or leave it pending. No card or bank details are asked for. A paid fee has a printable receipt.
 
 | Request | Purpose |
 |---|---|
-| `POST /registration/otp` | Send a one-time code (valid 5 minutes, five guesses, one every 30 s) |
-| `POST /registration/accounts` | Register with the application, password and code |
-| `POST /registration/login`, `POST /registration/password-reset` | Sign in again; set a new password |
+| `POST /registration/accounts/code` | Mail a code (valid 10 minutes, five guesses, one every 30 s) |
+| `POST /registration/accounts` | Create an account with email, password and code |
+| `POST /registration/accounts/login`, `POST /registration/accounts/password` | Sign in; set a new password |
+| `GET /registration/account` | The account and its application (`x-account-token`) |
+| `POST /registration/account/application` | Submit the application (`x-account-token`) |
 | `GET`, `POST /gateway-checkout/{order}` | The simulator's payer page (web server only) |
 
-**There is no real SMS: in a local run the code is shown on the screen** (`DEMO_OTP_ON_SCREEN`), so it does not prove who owns a number. Passwords are stored as salted scrypt hashes, computed off the request loop; registration runs two processes (`REGISTRATION_PROCESSES`). The candidate's access key is derived from `CANDIDATE_KEY_SECRET` and the applicant ID; changing that secret locks every account out of its records, and a password reset does not change the key.
+The code proves the email address; the mobile number is only checked for format. A request for a code is answered the same way whether or not the address has an account. To send real mail, set `SMTP_HOST` and the other `SMTP_` values in `.env` (see `.env.example`).
+
+Passwords are stored as salted scrypt hashes, computed off the request loop; registration runs two processes (`REGISTRATION_PROCESSES`). The candidate's access key is derived from `CANDIDATE_KEY_SECRET` and the applicant ID; changing that secret locks every account out of its records, and a password reset does not change the key. The account session lasts 8 hours. Registrations made before email accounts cannot sign in; their data is kept.
 
 An admit card appears only after the controller runs seat allocation, activates it and releases cards. A candidate who pays after a run waits for the next one.
 
@@ -517,8 +523,8 @@ The web server sends `/api/results/results/…` straight to the results service,
 - There is no separate urgent queue for single replacement cards yet.
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
-- Mobile numbers and email addresses are checked for format only, not verified.
-- The one-time code is shown on screen in a local run; there is no captcha or email verification, and the code request is limited per mobile number only.
+- Mobile numbers are checked for format only, not verified.
+- There is no captcha. Requests for a mailed code are limited per address only.
 - A candidate's access key never changes, so a stolen one stays valid.
 - The result page accepts a registration number and date of birth; there is no captcha or per-candidate limit.
 - API description pages are off in running services (`API_DOCS=true` shows them); see `docs/openapi.yaml`.

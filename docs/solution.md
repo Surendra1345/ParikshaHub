@@ -39,7 +39,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
-| No SMS service for one-time codes | The code is shown on screen in the demonstration; on a server this is off unless chosen, and password reset stays off | It proves nothing about the number |
+| How an applicant proves who they are | An account by email address, proved by a mailed code; the mobile number is secondary. Locally the mail goes to a test server | The mobile number is not verified |
 | Result day against signing in | A result page takes registration number and date of birth and asks only the results service, rate limited per address | Weaker than a password |
 | Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
 | Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |

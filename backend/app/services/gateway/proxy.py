@@ -6,7 +6,14 @@ from fastapi import APIRouter, Request, Response
 from app.shared.trace import HEADER as TRACE
 from app.shared.trace import current_trace_id
 
-FORWARDED = ("content-type", "x-applicant-token", "x-signature", "x-staff-token", "x-sha256")
+FORWARDED = (
+    "content-type",
+    "x-account-token",
+    "x-applicant-token",
+    "x-signature",
+    "x-staff-token",
+    "x-sha256",
+)
 
 log = logging.getLogger("parikshahub.gateway")
 

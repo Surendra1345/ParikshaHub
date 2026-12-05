@@ -9,7 +9,7 @@ export interface Role {
 
 export const roles: Role[] = [
   { id: "candidate", name: "Candidate", summary: "Apply, pay, get the admit card and see results.",
-    links: { "Download the admit card": "/apply", "View the result and why marks changed": "/apply", "See posts and descriptions": "/posts", "Apply with three district preferences": "/apply", "Pay the ₹500 fee": "/apply" },
+    links: { "Download the admit card": "/dashboard", "View the result and why marks changed": "/result", "See posts and descriptions": "/posts", "Apply with three district preferences": "/apply", "Pay the ₹500 fee": "/dashboard" },
     tasks: ["See posts and descriptions", "Apply with three district preferences", "Pay the ₹500 fee", "Claim a fee waiver",
       "Download the admit card", "File answer key objections", "View the result and why marks changed"] },
   { id: "controller", name: "Exam controller", summary: "Centres, seat allocation and publication.",

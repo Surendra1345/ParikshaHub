@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { keepCandidate, savedCandidate } from "../account";
+import { savedAccount, savedCandidate, signInFirst, signOut } from "../account";
 import { feeState, loadApplication, payFee, summary, type Application } from "../applications";
 import { AdmitCard } from "../components/AdmitCard";
 import { MyResult } from "../components/MyResult";
@@ -11,6 +11,7 @@ const when = (value: string) => new Date(value).toLocaleString("en-IN");
 
 export function Dashboard() {
   const [who] = useState(savedCandidate);
+  const [account] = useState(savedAccount);
   const [application, setApplication] = useState<Application | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,7 +35,29 @@ export function Dashboard() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  if (!who) return <Navigate to="/login" replace />;
+  if (!account) return <Navigate to={signInFirst("/dashboard")} replace />;
+
+  const leave = () => { signOut(); navigate("/login"); };
+  const header = (
+    <p className="muted">
+      Signed in as <strong>{account.email}</strong>{" "}
+      <button className="secondary" onClick={leave}>Sign out</button>
+    </p>
+  );
+
+  if (!who) {
+    return (
+      <>
+        <h1>My account</h1>
+        {header}
+        <section className="hero">
+          <h2>You have not applied yet</h2>
+          <p>Choose a post, fill in the application and pay the fee. Everything will then appear here.</p>
+          <p><Link className="button" to="/posts">See the posts and apply</Link></p>
+        </section>
+      </>
+    );
+  }
 
   const nameOfPost = (code: string) => {
     const post = posts.find((p) => p.code === code);
@@ -54,15 +77,15 @@ export function Dashboard() {
 
   return (
     <>
-      <h1>My application</h1>
-      <p><button className="secondary" onClick={() => { keepCandidate(null); navigate("/login"); }}>Sign out</button></p>
+      <h1>My account</h1>
+      {header}
       {error && <p className="alert" role="alert">{error}</p>}
       {application && (
         <>
           {application.registration_no && (
             <section className="hero">
               <p>Registration number <strong>{application.registration_no}</strong></p>
-              {welcome && <p><strong>Write this number down.</strong> You need it with your password to sign in again.</p>}
+              {welcome && <p><strong>Application submitted.</strong> Now pay the fee below. Keep this registration number: it also opens the result page.</p>}
               <p className="muted">{application.name} · applied {when(application.applied_at)}</p>
             </section>
           )}
