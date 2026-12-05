@@ -3,12 +3,17 @@ import os
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+from app.services.registration.models import RegistrationBase
 from app.shared.models import Base
 
-# DATABASE_URL picks which service's database is migrated.
+# DATABASE_URL picks the database; MIGRATE_SERVICE picks which service's tables belong in it.
+SERVICE_TABLES = {"registration": RegistrationBase.metadata}
+
 engine = create_engine(os.environ["DATABASE_URL"], poolclass=pool.NullPool)
+own = SERVICE_TABLES.get(os.environ.get("MIGRATE_SERVICE", ""))
+metadata = [Base.metadata, *([own] if own is not None else [])]
 
 with engine.connect() as connection:
-    context.configure(connection=connection, target_metadata=Base.metadata)
+    context.configure(connection=connection, target_metadata=metadata)
     with context.begin_transaction():
         context.run_migrations()

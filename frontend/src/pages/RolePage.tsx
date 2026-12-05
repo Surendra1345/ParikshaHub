@@ -1,4 +1,4 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { roles } from "../roles";
 import { NotFound } from "./NotFound";
 
@@ -20,7 +20,13 @@ export function RolePage() {
             {role.tasks.map((task) => (
               <tr key={task}>
                 <td>{task}</td>
-                <td><span className="badge pending">Not available yet</span></td>
+                <td>
+                  {role.links?.[task] ? (
+                    <Link to={role.links[task]}>Open</Link>
+                  ) : (
+                    <span className="badge pending">Not available yet</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

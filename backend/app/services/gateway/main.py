@@ -1,3 +1,4 @@
+from app.services.gateway.proxy import build_proxy
 from app.services.gateway.status import service_status
 from app.shared.app import create_app
 
@@ -5,6 +6,7 @@ NAMES = ["registration", "allocation", "exam", "results", "notify"]
 SERVICES = {name: f"http://{name}:3000" for name in NAMES}
 
 app = create_app("gateway")
+app.include_router(build_proxy("registration", SERVICES["registration"]))
 
 
 @app.get("/status")

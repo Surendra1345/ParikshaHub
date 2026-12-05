@@ -1,0 +1,127 @@
+import hashlib
+import hmac
+import secrets
+from datetime import date
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from sqlalchemy import func, select
+
+from app.services.registration import payments
+from app.services.registration.gateway_client import PaymentGateway
+from app.services.registration.models import Applicant, Payment, PaymentSignal, Refund
+from app.shared.clock import Clock
+from app.shared.models import OutboxEvent
+from app.shared.signing import HEADER, verify
+
+TOKEN_HEADER = "x-applicant-token"
+
+
+class NewApplication(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    date_of_birth: date
+    district_preferences: list[str] = Field(min_length=3, max_length=3)
+
+    @field_validator("district_preferences")
+    @classmethod
+    def three_different(cls, value: list[str]) -> list[str]:
+        if len({v.strip().lower() for v in value if v.strip()}) != 3:
+            raise ValueError("give three different districts")
+        return [v.strip() for v in value]
+
+
+class Callback(BaseModel):
+    order_id: str
+    status: Literal["SUCCESS", "FAILED"]
+    amount_paise: int
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def build_router(
+    sessions: payments.Sessions, clock: Clock, gateway: PaymentGateway, secret: str
+) -> APIRouter:
+    router = APIRouter()
+
+    async def owner(applicant_id: UUID, token: str | None) -> Applicant:
+        async with sessions() as session:
+            applicant = await session.get(Applicant, applicant_id)
+        # The same answer for "no such applicant" and "not yours" (invariant 10).
+        if applicant is None or token is None or not hmac.compare_digest(applicant.token_hash, _hash(token)):
+            raise HTTPException(404, "application not found")
+        return applicant
+
+    @router.post("/applications", status_code=201)
+    async def apply(body: NewApplication):
+        token = secrets.token_urlsafe(24)
+        async with sessions.begin() as session:
+            applicant = Applicant(
+                token_hash=_hash(token),
+                applied_at=await clock.now(),
+                status="PENDING_FEE",
+                **body.model_dump(),
+            )
+            session.add(applicant)
+        return {"applicant_id": applicant.id, "token": token}
+
+    @router.post("/applications/{applicant_id}/payment")
+    async def pay(applicant_id: UUID, x_applicant_token: str | None = Header(None)):
+        await owner(applicant_id, x_applicant_token)
+        payment = await payments.start_payment(sessions, clock, gateway, applicant_id)
+        return {"order_id": payment.order_id, "status": payment.status}
+
+    @router.get("/applications/{applicant_id}")
+    async def view(applicant_id: UUID, x_applicant_token: str | None = Header(None)):
+        applicant = await owner(applicant_id, x_applicant_token)
+        async with sessions() as session:
+            orders = (
+                await session.scalars(
+                    select(Payment).where(Payment.applicant_id == applicant_id).order_by(Payment.created_at)
+                )
+            ).all()
+            ids = [order.order_id for order in orders]
+            signals = (
+                await session.scalars(select(PaymentSignal).where(PaymentSignal.order_id.in_(ids)))
+            ).all()
+            refunds = (await session.scalars(select(Refund).where(Refund.order_id.in_(ids)))).all()
+            settled = await session.scalar(
+                select(func.count())
+                .select_from(OutboxEvent)
+                .where(OutboxEvent.type == "FeeSettled", OutboxEvent.aggregate_id == str(applicant_id))
+            )
+        return {
+            "applicant_id": applicant.id,
+            "name": applicant.name,
+            "status": applicant.status,
+            "payments": [
+                {"order_id": p.order_id, "status": p.status, "amount_paise": p.amount_paise} for p in orders
+            ],
+            "signals": [{"order_id": s.order_id, "source": s.source, "status": s.status} for s in signals],
+            "refunds": [{"order_id": r.order_id, "status": r.status} for r in refunds],
+            "fee_settled_events": settled,
+        }
+
+    @router.post("/payments/callback")
+    async def callback(request: Request):
+        raw = await request.body()
+        if not verify(secret, raw, request.headers.get(HEADER)):
+            raise HTTPException(401, "bad signature")
+        try:
+            body = Callback.model_validate_json(raw)
+        except ValidationError as error:
+            raise HTTPException(422, "unreadable callback") from error
+        try:
+            status = await payments.apply_signal(
+                sessions, clock, body.order_id, body.status, "callback", body.amount_paise
+            )
+        except payments.NotFound as error:
+            raise HTTPException(404, "unknown order") from error
+        except payments.AmountMismatch as error:
+            raise HTTPException(409, "amount does not match the order") from error
+        return {"status": status}
+
+    return router
