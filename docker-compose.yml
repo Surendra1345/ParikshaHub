@@ -5,7 +5,7 @@ x-service: &service
   image: parikshahub-app
   build:
     context: .
-    dockerfile: infra/docker/Dockerfile
+    dockerfile: docker/backend.Dockerfile
     target: runtime
   restart: unless-stopped
   healthcheck:
@@ -17,7 +17,7 @@ x-service: &service
 services:
   postgres:
     # The startup script is built in, so no host file sharing is needed.
-    build: ./infra/postgres
+    build: ./docker/postgres
     image: parikshahub-postgres
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_admin_only}
@@ -63,12 +63,12 @@ services:
 
   gateway:
     <<: *service
-    command: ["node", "--import", "tsx", "services/gateway/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/gateway/main.ts"]
     ports: ["127.0.0.1:8080:3000"]
 
   registration:
     <<: *service
-    command: ["node", "--import", "tsx", "services/registration/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/registration/main.ts"]
     environment:
       DATABASE_URL: postgresql://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
     depends_on:
@@ -76,7 +76,7 @@ services:
 
   allocation:
     <<: *service
-    command: ["node", "--import", "tsx", "services/allocation/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/allocation/main.ts"]
     environment:
       DATABASE_URL: postgresql://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
     depends_on:
@@ -84,7 +84,7 @@ services:
 
   exam:
     <<: *service
-    command: ["node", "--import", "tsx", "services/exam/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/exam/main.ts"]
     environment:
       DATABASE_URL: postgresql://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
     depends_on:
@@ -92,7 +92,7 @@ services:
 
   results:
     <<: *service
-    command: ["node", "--import", "tsx", "services/results/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/results/main.ts"]
     environment:
       DATABASE_URL: postgresql://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
     depends_on:
@@ -100,7 +100,7 @@ services:
 
   notify:
     <<: *service
-    command: ["node", "--import", "tsx", "services/notify/src/main.ts"]
+    command: ["node", "--import", "tsx", "src/services/notify/main.ts"]
     environment:
       DATABASE_URL: postgresql://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
     depends_on:
@@ -111,7 +111,7 @@ services:
     image: parikshahub-tests
     build:
       context: .
-      dockerfile: infra/docker/Dockerfile
+      dockerfile: docker/backend.Dockerfile
       target: test
 
 volumes:

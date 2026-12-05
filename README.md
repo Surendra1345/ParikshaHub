@@ -8,13 +8,72 @@ A platform that takes a government recruitment exam from application to final se
 
 | Item | State |
 |---|---|
-| Folder structure | Done |
+| Folder structure (backend, frontend, docker) | Done |
 | One-command setup (gateway, 5 services, PostgreSQL, Redis, RabbitMQ, S3 store) | Done |
 | One database and login per service | Done, checked by a script |
 | CI (lint, types, tests, stack start) | Added |
 | Messaging, workers, simulators, web app, demo data | Not started |
 | Scenarios 1, 2, 4, 7, 10 | Not started |
 | Live URL and video | Not available yet |
+
+## Project structure
+
+```
+parikshahub/
+├── backend/                    Node.js + Express + TypeScript
+│   ├── src/
+│   │   ├── services/           one folder per service, each started separately
+│   │   │   ├── gateway/
+│   │   │   │   ├── main.ts     starts the gateway and serves /status
+│   │   │   │   └── status.ts   asks every service whether it is ready
+│   │   │   ├── registration/main.ts   starts applications and payments
+│   │   │   ├── allocation/main.ts     starts seats and admit cards
+│   │   │   ├── exam/main.ts           starts sheets and scoring
+│   │   │   ├── results/main.ts        starts publication and lookups
+│   │   │   └── notify/main.ts         starts notifications
+│   │   └── shared/             code used by every service
+│   │       ├── app.ts          base web app with /health and /ready
+│   │       ├── database.ts     PostgreSQL readiness check and shutdown
+│   │       ├── env.ts          reads required settings
+│   │       ├── start.ts        starts a service and stops it cleanly
+│   │       └── index.ts        what services import from shared
+│   ├── tests/
+│   │   ├── app.test.ts             health and readiness behaviour
+│   │   └── gateway-status.test.ts  one dead service does not hide the others
+│   ├── package.json            libraries and commands
+│   ├── tsconfig.json           TypeScript settings
+│   └── eslint.config.js        code style rules
+├── frontend/                   React + Vite web app (empty for now)
+├── docker/
+│   ├── backend.Dockerfile      builds the backend image and the test image
+│   ├── check-isolation.sh      checks no service reaches another's database
+│   └── postgres/
+│       ├── Dockerfile          PostgreSQL with the startup script built in
+│       └── 01-databases.sh     creates one database and login per service
+├── .github/
+│   ├── workflows/ci.yml            checks run on every pull request
+│   └── pull_request_template.md    headings for PR descriptions
+├── docker-compose.yml          starts the whole platform with one command
+├── .env.example                settings you may override
+├── .gitignore                  files Git must not store
+├── .dockerignore               files Docker must not copy
+└── README.md                   this file
+```
+
+## Services
+
+| Service | Responsible for |
+|---|---|
+| gateway | Entry point. Login, roles, routing and trace ID (planned) |
+| registration | Applications, fees, waivers, objection payments, refunds (planned) |
+| allocation | Centres, seats, allocation, admit cards (planned) |
+| exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
+| results | Publication, result lookup, card status, QR checks (planned) |
+| notify | SMS, WhatsApp, department notifications (planned) |
+
+## Stack
+
+Node.js, Express, TypeScript, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. Planned and not yet in the code: Drizzle, React and Vite.
 
 ## Run it
 
@@ -47,49 +106,16 @@ docker compose run --rm --build tests
 With the stack running, check that no service can reach another's database:
 
 ```bash
-./infra/postgres/check-isolation.sh
+./docker/check-isolation.sh
 ```
 
-With Node 24 or later installed: `npm ci` then `npm run check`.
+With Node 24 or later installed, inside `backend/`: `npm ci` then `npm run check`.
 
 ## Known limitations
 
 - `/ready` checks a service's own database only, not Redis, RabbitMQ or the S3 store.
 - The S3 store has no access control yet. It is not published to the host.
 - SeaweedFS is used as the S3 store because the MinIO images tried could not be pulled.
-
-## Stack
-
-Some of these are planned and not yet in the code.
-
-React and Vite, Node.js with Express and TypeScript, PostgreSQL with Drizzle, Redis, RabbitMQ, SeaweedFS (S3-compatible), npm workspaces, Docker Compose and GitHub Actions.
-
-## Folder structure
-
-| Folder | Purpose |
-|---|---|
-| [`apps/web`](apps/web/README.md) | Web app |
-| [`services/gateway`](services/gateway/README.md) | API gateway |
-| [`services/registration`](services/registration/README.md) | Registration and payments |
-| [`services/allocation`](services/allocation/README.md) | Allocation and admit cards |
-| [`services/exam`](services/exam/README.md) | Exam and scoring |
-| [`services/results`](services/results/README.md) | Results |
-| [`services/notify`](services/notify/README.md) | Notifications |
-| [`packages/platform`](packages/platform/README.md) | Platform library |
-| [`packages/contracts`](packages/contracts/README.md) | Contracts |
-| [`simulators/payment-gateway`](simulators/payment-gateway/README.md) | Payment gateway simulator |
-| [`simulators/sms-vendor`](simulators/sms-vendor/README.md) | SMS vendor simulator |
-| [`simulators/whatsapp-vendor`](simulators/whatsapp-vendor/README.md) | WhatsApp vendor simulator |
-| [`simulators/scan-hub`](simulators/scan-hub/README.md) | Scanning hub simulator |
-| [`simulators/department`](simulators/department/README.md) | Department simulator |
-| [`tools/scenario-runner`](tools/scenario-runner/README.md) | Scenario runner |
-| [`tools/load-test`](tools/load-test/README.md) | Load test |
-| [`tools/seed`](tools/seed/README.md) | Seed data |
-| [`tests/scenarios`](tests/scenarios/README.md) | Scenario tests |
-| [`tests/invariants`](tests/invariants/README.md) | Invariant tests |
-| [`infra/docker`](infra/docker/README.md) | Docker |
-| [`infra/postgres`](infra/postgres/README.md) | PostgreSQL |
-| [`docs`](docs/README.md) | Documents |
 
 ## Git workflow
 

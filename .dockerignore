@@ -1,9 +1,9 @@
-node_modules
-dist
-coverage
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/*.log
+**/.DS_Store
 .git
-.env
-.env.*
-*.log
-.DS_Store
 /parikshahub-*

@@ -1,9 +1,0 @@
-{
-  "name": "@parikshahub/registration",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "@parikshahub/platform": "*"
-  }
-}
