@@ -42,6 +42,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-parikshahub}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local_broker_only}
@@ -100,6 +101,9 @@ services:
       DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -146,6 +150,31 @@ services:
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
 
+  admit-card-worker:
+    # Generates admit cards in batches. Scale with --scale admit-card-worker=4.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.card_worker"]
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      # Lets the scenario runner kill a worker. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
   payment-worker:
     # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
     image: parikshahub-app
@@ -191,12 +220,15 @@ services:
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       ALLOCATION_DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      STORAGE_URL: http://storage:8333
     depends_on:
       gateway: { condition: service_healthy }
       registration: { condition: service_healthy }
       payment-gateway: { condition: service_healthy }
       allocation: { condition: service_healthy }
       allocation-worker: { condition: service_started }
+      admit-card-worker: { condition: service_started }
 
   web:
     image: parikshahub-web

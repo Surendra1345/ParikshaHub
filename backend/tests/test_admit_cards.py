@@ -1,0 +1,162 @@
+import hashlib
+from dataclasses import replace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select
+
+from app.services.allocation import cards, runs
+from app.services.allocation.card_api import build_card_router
+from app.services.allocation.card_pdf import Card, render, signature, signature_matches
+from app.services.allocation.demo import demo_candidates, demo_centres
+from app.services.allocation.models import AdmitCard
+from app.shared.consumer import handle_once
+from app.shared.districts import DISTRICTS
+from app.shared.events import Event
+from app.shared.models import OutboxEvent
+from tests.test_allocation import OPENED, deliver, fee_settled, prepare, run_once
+
+
+class MemoryStorage:
+    def __init__(self):
+        self.files: dict[str, bytes] = {}
+        self.writes = 0
+
+    async def put(self, key, content, content_type):
+        self.writes += 1
+        self.files[key] = content
+
+    async def get(self, key):
+        return self.files.get(key)
+
+
+CARD = Card("c1", 1, "a1", "Demo Candidate", "2000-01-15", "C001", "Amaravanam", 2, 17)
+
+
+def test_the_same_card_always_gives_the_same_pdf():
+    pdf = render(CARD, "http://example.test/verify?card=c1")
+    assert pdf.startswith(b"%PDF")
+    assert render(CARD, "http://example.test/verify?card=c1") == pdf
+
+
+def test_a_qr_signature_cannot_be_made_without_the_secret():
+    assert signature_matches("right", "card", signature("right", "card"))
+    assert not signature_matches("right", "card", signature("wrong", "card"))
+    assert not signature_matches("right", "other", signature("right", "card"))
+
+
+def test_the_check_refuses_a_forged_code_before_looking_anything_up():
+    app = FastAPI()
+    app.include_router(build_card_router(None, None, "secret"))
+    answer = TestClient(app).get("/cards/verify", params={"card": "0" * 32, "sig": "nonsense"})
+    assert answer.json()["valid"] is False
+
+
+async def activated(sessions, count):
+    await prepare(sessions, count)
+    run, _ = await run_once(sessions)
+    await runs.activate(sessions, run.id)
+    return run
+
+
+async def batch_events(sessions):
+    async with sessions() as session:
+        rows = await session.scalars(select(OutboxEvent).where(OutboxEvent.type == "AdmitCardBatchRequested"))
+        return [
+            Event(
+                event_id=r.event_id,
+                type=r.type,
+                occurred_at=OPENED,
+                aggregate_id=r.aggregate_id,
+                payload=r.payload,
+                trace_id="t",
+            )
+            for r in rows
+        ]
+
+
+async def cards_by_status(sessions):
+    async with sessions() as session:
+        query = select(AdmitCard.status, func.count()).group_by(AdmitCard.status)
+        return dict((await session.execute(query)).all())
+
+
+@pytest.mark.integration
+async def test_scenario_4_a_worker_killed_halfway_leaves_no_gaps_or_duplicates(sessions):
+    await activated(sessions, 250)
+    await cards.generate(sessions)
+    again = await cards.generate(sessions)  # pressing the button twice
+    assert again["queued"] == 0
+    storage = MemoryStorage()
+
+    class Killed(BaseException):
+        pass
+
+    async def die_halfway(run_id, position, size):
+        if position == size // 2:
+            raise Killed
+
+    events = await batch_events(sessions)
+    assert len(events) == 6  # three batches, asked for twice
+    dying = cards.make_batch_handler(storage, "http://x", "s", die_halfway)
+    with pytest.raises(Killed):
+        await handle_once(sessions, "cards", events[0], dying)
+    assert await cards_by_status(sessions) == {"QUEUED": 250}
+    assert storage.files  # some files were written before the death
+
+    healthy = cards.make_batch_handler(storage, "http://x", "s")
+    for event in [*events, events[0]]:  # redelivery, and repeats
+        await deliver(sessions, event, healthy, "cards")
+
+    assert await cards_by_status(sessions) == {"ISSUED": 250}
+    assert len(storage.files) == 250
+    async with sessions() as session:
+        rows = (await session.scalars(select(AdmitCard))).all()
+    assert len({r.applicant_id for r in rows}) == 250
+    assert all(hashlib.sha256(storage.files[f"{r.id}.pdf"]).hexdigest() == r.sha256 for r in rows)
+
+
+@pytest.mark.integration
+async def test_a_new_allocation_revokes_old_cards_and_issues_new_versions(sessions):
+    await activated(sessions, 20)
+    await cards.generate(sessions)
+    handler = cards.make_batch_handler(MemoryStorage(), "http://x", "s")
+    for event in await batch_events(sessions):
+        await deliver(sessions, event, handler, "cards")
+
+    second, _ = await run_once(sessions)
+    await runs.activate(sessions, second.id)
+    assert await cards_by_status(sessions) == {"REVOKED": 20}
+    await cards.generate(sessions)
+    assert await cards_by_status(sessions) == {"REVOKED": 20, "QUEUED": 20}
+    async with sessions() as session:
+        versions = set(await session.scalars(select(AdmitCard.version).where(AdmitCard.status == "QUEUED")))
+    assert versions == {2}
+
+
+@pytest.mark.integration
+async def test_only_the_owner_can_download_the_card(sessions):
+    token = "owner-token"
+    owner = replace(demo_candidates(5, 1)[0], preferences=tuple(DISTRICTS[:3]))
+    event = fee_settled(owner)
+    event.payload["token_hash"] = hashlib.sha256(token.encode()).hexdigest()
+    await runs.save_centres(sessions, demo_centres(1, 30))
+    await deliver(sessions, event)
+    run, _ = await run_once(sessions)
+    await runs.activate(sessions, run.id)
+    await cards.generate(sessions)
+    storage = MemoryStorage()
+    for batch in await batch_events(sessions):
+        await deliver(sessions, batch, cards.make_batch_handler(storage, "http://x", "s"), "cards")
+
+    app = FastAPI()
+    app.include_router(build_card_router(sessions, storage, "s"))
+    address = f"/cards/mine/{owner.id}/pdf"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        mine = await client.get(address, headers={"x-applicant-token": token})
+        stranger = await client.get(address, headers={"x-applicant-token": "guess"})
+        nobody = await client.get(address)
+    assert mine.status_code == 200 and mine.content.startswith(b"%PDF")
+    assert stranger.status_code == nobody.status_code == 404

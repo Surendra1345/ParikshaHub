@@ -120,6 +120,9 @@ async def apply_signal(
                     str(applicant.id),
                     {
                         "applicant_id": str(applicant.id),
+                        "name": applicant.name,
+                        "date_of_birth": applicant.date_of_birth.isoformat(),
+                        "token_hash": applicant.token_hash,
                         "district_preferences": applicant.district_preferences,
                         "post_preferences": applicant.post_preferences,
                         "needs_wheelchair_access": applicant.needs_wheelchair_access,

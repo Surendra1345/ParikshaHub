@@ -5,12 +5,12 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.allocation.allocate import Candidate, Centre, allocate, input_hash, output_hash
-from app.services.allocation.models import CandidateRow, CentreRow, Run, UnseatedRow
+from app.services.allocation.models import AdmitCard, CandidateRow, CentreRow, Run, UnseatedRow
 from app.shared.events import Event
 from app.shared.outbox import add_event
 
@@ -38,6 +38,9 @@ async def record_candidate(session: AsyncSession, event: Event) -> None:
             district_preferences=data["district_preferences"],
             needs_wheelchair_access=data.get("needs_wheelchair_access", False),
             needs_scribe=data.get("needs_scribe", False),
+            name=data.get("name", ""),
+            date_of_birth=data.get("date_of_birth", ""),
+            token_hash=data.get("token_hash", ""),
         )
         .on_conflict_do_nothing()
     )
@@ -165,6 +168,18 @@ async def check_run(session: AsyncSession, run_id: UUID) -> dict[str, int]:
     return {name: await session.scalar(text(query), {"run": run_id}) for name, query in CHECKS.items()}
 
 
+LIVE = ("QUEUED", "ISSUED")
+
+
+async def revoke_other_runs(session: AsyncSession, run_id: UUID) -> None:
+    """A newly activated allocation makes every card from an earlier one invalid."""
+    await session.execute(
+        update(AdmitCard)
+        .where(AdmitCard.run_id != run_id, AdmitCard.status.in_(LIVE))
+        .values(status="REVOKED")
+    )
+
+
 async def activate(sessions: Sessions, run_id: UUID) -> None:
     async with sessions.begin() as session:
         # Two activations at once must not both succeed.
@@ -184,6 +199,7 @@ async def activate(sessions: Sessions, run_id: UUID) -> None:
             previous.status = "SUPERSEDED"
             await session.flush()
         run.status = "ACTIVE"
+        await revoke_other_runs(session, run.id)
         add_event(
             session,
             "AllocationActivated",
