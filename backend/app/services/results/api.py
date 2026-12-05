@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.results import publication
+from app.services.results import departments, publication
 from app.shared.clock import Clock
 from app.shared.lookup import lookup_hash
 from app.shared.staff import require_staff
@@ -42,5 +42,11 @@ def build_router(sessions: publication.Sessions, clock: Clock, token: str) -> AP
         if not chosen:
             raise HTTPException(422, "name a department")
         return await publication.selections(sessions, clock, chosen)
+
+    watchers = Depends(require_staff(token, "department", "controller"))
+
+    @router.get("/department-notices")
+    async def department_notices(department: str | None = None, who: dict = watchers):
+        return await departments.notices(sessions, who["scope"] or department)
 
     return router

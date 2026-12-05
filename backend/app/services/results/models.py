@@ -35,3 +35,18 @@ class ResultRow(ResultsBase):
     lookup_hash: Mapped[str | None]
     post: Mapped[str | None]  # copied out of the result so a department's list is indexed
     result: Mapped[dict] = mapped_column(JSONB)
+
+
+class DepartmentNotice(ResultsBase):
+    """What one department must be told about one revision."""
+
+    __tablename__ = "department_notice"
+    __table_args__ = (Index("department_notice_waiting", "status", "department_code"),)
+
+    department_code: Mapped[str] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(ForeignKey("publication.revision"), primary_key=True)
+    body: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str]  # PENDING | DELIVERED
+    attempts: Mapped[int]
+    next_attempt_at: Mapped[datetime]
+    delivered_at: Mapped[datetime | None]

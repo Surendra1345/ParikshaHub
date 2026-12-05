@@ -23,6 +23,7 @@ services:
       PASSWORD_SCANNING: ${PASSWORD_SCANNING:?set PASSWORD_SCANNING in .env}
       PASSWORD_EXPERT: ${PASSWORD_EXPERT:?set PASSWORD_EXPERT in .env}
       PASSWORD_DEPARTMENT: ${PASSWORD_DEPARTMENT:?set PASSWORD_DEPARTMENT in .env}
+      DEPARTMENT_SECRET: ${DEPARTMENT_SECRET:?set DEPARTMENT_SECRET in .env}
 
   postgres:
     depends_on:
@@ -37,6 +38,16 @@ services:
       preflight: { condition: service_completed_successfully }
 
   gateway:
+    environment:
+      FAULTS_ENABLED: "false"
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  exam:
+    environment:
+      FAULTS_ENABLED: "false"
+
+  departments:
     depends_on:
       preflight: { condition: service_completed_successfully }
 

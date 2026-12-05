@@ -90,6 +90,10 @@ services:
       PASSWORD_SCANNING: ${PASSWORD_SCANNING:-local_scanning}
       PASSWORD_EXPERT: ${PASSWORD_EXPERT:-local_expert}
       PASSWORD_DEPARTMENT: ${PASSWORD_DEPARTMENT:-local_department}
+      # Test controls: the shared clock and fault switches under /test. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      REDIS_URL: redis://redis:6379/0
 
   registration:
     <<: *service
@@ -139,6 +143,8 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
       STORAGE_URL: http://storage:8333
+      REDIS_URL: redis://redis:6379/0
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
       SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -261,6 +267,8 @@ services:
       DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
+      DEPARTMENT_URL: http://departments:3000
+      DEPARTMENT_SECRET: ${DEPARTMENT_SECRET:-local_department_signing_only}
     depends_on:
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
@@ -300,6 +308,17 @@ services:
     # Fake SMS and WhatsApp vendors. Not published to the host.
     <<: *service
     command: ["uvicorn", "--factory", "app.simulators.messaging.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  departments:
+    # Simulator of the recruiting departments' servers. Not published to the host.
+    <<: *service
+    command: ["uvicorn", "--factory", "app.simulators.department.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      DEPARTMENT_SECRET: ${DEPARTMENT_SECRET:-local_department_signing_only}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
       interval: 5s
