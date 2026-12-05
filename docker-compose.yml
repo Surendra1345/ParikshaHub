@@ -131,8 +131,12 @@ services:
 
   results:
     <<: *service
-    command: ["uvicorn", "app.services.results.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    # Several processes, each with a fixed pool: lookups queue for a connection instead of opening more.
+    command: ["uvicorn", "app.services.results.main:app", "--host", "0.0.0.0", "--port", "3000",
+      "--workers", "${RESULTS_PROCESSES:-3}", "--no-access-log"]
     environment:
+      DB_POOL_SIZE: "8"
+      DB_MAX_OVERFLOW: "0"
       DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
       REDIS_URL: redis://redis:6379/0
@@ -338,6 +342,21 @@ services:
       results-worker: { condition: service_started }
       notify-worker: { condition: service_started }
       messaging: { condition: service_healthy }
+
+  loadtest:
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.load"]
+    environment:
+      TARGET_URL: http://web:80
+      RESULTS_DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+    depends_on:
+      web: { condition: service_healthy }
+      results: { condition: service_healthy }
 
   web:
     image: parikshahub-web
