@@ -1,6 +1,3 @@
-from app.shared.app import create_app
-from app.shared.config import DatabaseSettings
-from app.shared.database import Database
+from app.shared.service import create_service
 
-database = Database(DatabaseSettings().database_url)
-app = create_app("registration", checks={"database": database.check}, on_stop=database.close)
+app = create_service("registration")
