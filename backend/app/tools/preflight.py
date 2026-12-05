@@ -21,6 +21,7 @@ SECRETS = (
     "PASSWORD_SCANNING",
     "PASSWORD_EXPERT",
     "PASSWORD_DEPARTMENT",
+    "DEPARTMENT_SECRET",
 )
 MINIMUM_LENGTH = 12
 PUBLISHED = ("change_me", "local_")  # the values in this repository

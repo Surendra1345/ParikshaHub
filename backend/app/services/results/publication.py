@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.services.results.departments import queue_department_notices
 from app.services.results.models import Publication, ResultRow
 from app.shared.clock import Clock
 from app.shared.events import Event
@@ -178,6 +179,8 @@ async def announce_due(sessions: Sessions, clock: Clock) -> int:
                 {"revision": publication.revision, "applicant_ids": ids[start : start + ANNOUNCE_CHUNK]},
                 occurred_at=now,
             )
+        # Saved with the announcement, so no department is forgotten if this process dies here.
+        await queue_department_notices(session, publication, now)
         await session.execute(
             update(Publication).where(Publication.revision == publication.revision).values(announced=True)
         )

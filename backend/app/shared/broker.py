@@ -48,6 +48,7 @@ RESULTS_INTAKE = Subscription("results.intake", ("ResultsPrepared",))
 NOTIFY_INTAKE = Subscription("notify.intake", ("FeeSettled",))
 NOTIFY_RESULTS = Subscription("notify.results", ("ResultPublished",))
 NOTIFY_CARDS = Subscription("notify.cards", ("AdmitCardsReplaced", "AdmitCardsIssued"))
+NOTIFY_ALERTS = Subscription("notify.alerts", ("SheetRejected",))
 
 SUBSCRIPTIONS: tuple[Subscription, ...] = (
     ALLOCATION_INTAKE,
@@ -61,6 +62,7 @@ SUBSCRIPTIONS: tuple[Subscription, ...] = (
     NOTIFY_INTAKE,
     NOTIFY_RESULTS,
     NOTIFY_CARDS,
+    NOTIFY_ALERTS,
 )
 
 

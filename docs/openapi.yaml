@@ -45,6 +45,353 @@
         ]
       }
     },
+    "/test/clock": {
+      "get": {
+        "summary": "Read Clock",
+        "operationId": "gateway_read_clock_test_clock_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      },
+      "put": {
+        "summary": "Set Clock",
+        "description": "Every service that asks the shared clock sees this time, and time carries on from it.",
+        "operationId": "gateway_set_clock_test_clock_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Moment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      },
+      "delete": {
+        "summary": "Reset Clock",
+        "operationId": "gateway_reset_clock_test_clock_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/faults/workers/{worker}": {
+      "put": {
+        "summary": "Kill Workers",
+        "description": "The next so many workers to reach the fault point of this job kill themselves.",
+        "operationId": "gateway_kill_workers_test_faults_workers__worker__put",
+        "parameters": [
+          {
+            "name": "worker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "admit-card",
+                "scoring"
+              ],
+              "type": "string",
+              "title": "Worker"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Kills"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/faults/exam": {
+      "put": {
+        "summary": "Exam Down",
+        "description": "While down, the exam service refuses every request.",
+        "operationId": "gateway_exam_down_test_faults_exam_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Down"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/faults/payments/{reference}": {
+      "put": {
+        "summary": "Payment Faults",
+        "description": "Slow answers, missing or repeated callbacks for one applicant (see the simulator).",
+        "operationId": "gateway_payment_faults_test_faults_payments__reference__put",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Reference"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/payments/orders/{order_id}/callback": {
+      "post": {
+        "summary": "Send Callback",
+        "operationId": "gateway_send_callback_test_payments_orders__order_id__callback_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/faults/messaging": {
+      "put": {
+        "summary": "Messaging Faults",
+        "operationId": "gateway_messaging_faults_test_faults_messaging_put",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/messaging/ledger": {
+      "get": {
+        "summary": "Messaging Ledger",
+        "operationId": "gateway_messaging_ledger_test_messaging_ledger_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/faults/departments": {
+      "put": {
+        "summary": "Department Faults",
+        "operationId": "gateway_department_faults_test_faults_departments_put",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/test/departments/{code}/notices": {
+      "get": {
+        "summary": "Department Inbox",
+        "operationId": "gateway_department_inbox_test_departments__code__notices_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
     "/status": {
       "get": {
         "summary": "Status",
@@ -2217,6 +2564,69 @@
         ]
       }
     },
+    "/results/department-notices": {
+      "get": {
+        "summary": "Department Notices",
+        "operationId": "results_department_notices_department_notices_get",
+        "parameters": [
+          {
+            "name": "department",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "results"
+        ]
+      }
+    },
     "/notify/counts": {
       "get": {
         "summary": "Notification Counts",
@@ -2428,6 +2838,19 @@
   },
   "components": {
     "schemas": {
+      "Down": {
+        "properties": {
+          "down": {
+            "type": "boolean",
+            "title": "Down"
+          }
+        },
+        "type": "object",
+        "required": [
+          "down"
+        ],
+        "title": "Down"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2460,6 +2883,27 @@
         ],
         "title": "Health"
       },
+      "Kills": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,60}$",
+            "title": "Key"
+          },
+          "kills": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Kills"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kills"
+        ],
+        "title": "Kills"
+      },
       "Login": {
         "properties": {
           "email": {
@@ -2480,6 +2924,20 @@
           "password"
         ],
         "title": "Login"
+      },
+      "Moment": {
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "now"
+        ],
+        "title": "Moment"
       },
       "Readiness": {
         "properties": {

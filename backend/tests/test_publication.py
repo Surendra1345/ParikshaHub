@@ -1,12 +1,16 @@
+import asyncio
+import time
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.services.notify import delivery
 from app.services.notify.models import Contact, Notification
+from app.services.notify.pace import RedisPace
 from app.services.results import publication
 from app.shared.consumer import handle_once
 from app.shared.events import Event
@@ -14,6 +18,7 @@ from app.shared.lookup import lookup_hash
 from app.shared.mail import MailUnavailable
 from app.shared.models import OutboxEvent
 from app.shared.posts import POSTS
+from app.simulators.messaging.main import create_simulator
 from tests.test_payments import FakeClock
 
 BORN = date(2000, 1, 15)
@@ -232,3 +237,52 @@ async def test_a_department_sees_only_visible_selections_for_its_own_posts(sessi
     clock.advance(hours=2)
     selected = (await publication.selections(sessions, clock, "Revenue"))["selected"]
     assert [s["applicant_id"] for s in selected] == [str(APPLICANTS[0])]
+
+
+class BusyVendor(LossyVendor):
+    """Refuses every message the first time because of its limit."""
+
+    def __init__(self):
+        super().__init__(())
+        self.refused: set = set()
+
+    async def send(self, channel, message_id, to, text):
+        if message_id not in self.refused:
+            self.refused.add(message_id)
+            raise delivery.VendorBusy
+        await super().send(channel, message_id, to, text)
+
+
+@pytest.mark.integration
+async def test_a_message_the_vendor_refused_waits_and_goes_on_the_same_channel(sessions):
+    clock, vendor = FakeClock(), BusyVendor()
+    await known(sessions, APPLICANTS)
+    notice = event("ResultPublished", {"revision": 1, "applicant_ids": [str(i) for i in APPLICANTS]})
+    await handle_once(sessions, "results", notice, delivery.queue_notices)
+    assert await delivery.send_once(sessions, clock, vendor) == len(APPLICANTS)
+    assert vendor.sends == []
+    assert await delivery.send_once(sessions, clock, vendor) == 0  # not at once
+    for _ in range(3):
+        clock.advance(minutes=1)
+        await delivery.send_once(sessions, clock, vendor)
+        await delivery.check_once(sessions, clock, vendor)
+    assert len(vendor.sends) == len(set(vendor.sends)) == len(APPLICANTS)
+    assert {channel for channel, _ in vendor.sends} == {"whatsapp"}
+
+
+def test_the_sms_vendor_refuses_more_than_its_limit():
+    client = TestClient(create_simulator())
+    client.put("/faults", json={"sms_per_second": 3})
+    sent = [client.post("/sms/messages", json={"id": str(i), "to": "9", "text": "t"}) for i in range(5)]
+    assert [r.status_code for r in sent] == [200, 200, 200, 429, 429]
+    ledger = client.get("/ledger").json()
+    assert (ledger["messages"], ledger["refused"]["sms"], ledger["most_in_a_second"]["sms"]) == (3, 2, 3)
+
+
+@pytest.mark.integration
+async def test_copies_of_the_worker_stay_together_under_the_limit(redis):
+    await redis.delete("pace:sms")
+    pace = RedisPace(redis, {"sms": 100})
+    started = time.monotonic()
+    await asyncio.gather(*(pace.wait("sms") for _ in range(30)), pace.wait("whatsapp"))
+    assert 0.25 <= time.monotonic() - started < 2

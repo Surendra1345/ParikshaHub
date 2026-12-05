@@ -180,6 +180,13 @@ def make_reader(storage: Storage):
         except CorruptImage as error:
             sheet.status, sheet.note = "CORRUPT", str(error)
             log.error("ALERT sheet %s cannot be read and needs a new scan: %s", barcode, error)
+            # Somebody is told by mail, not only through the log.
+            add_event(
+                session,
+                "SheetRejected",
+                barcode,
+                {"barcode": barcode, "batch_id": sheet.batch_id, "reason": str(error)},
+            )
             return
         sheet.answers = answers
         if unsure:

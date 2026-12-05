@@ -1,6 +1,6 @@
 import httpx
 
-from app.services.notify.delivery import VendorUnavailable
+from app.services.notify.delivery import VendorBusy, VendorUnavailable
 
 
 class HttpVendor:
@@ -10,6 +10,8 @@ class HttpVendor:
     async def _call(self, method: str, path: str, **kwargs) -> httpx.Response:
         try:
             response = await self.client.request(method, path, **kwargs)
+            if response.status_code == 429:
+                raise VendorBusy
             if response.status_code != 404:
                 response.raise_for_status()
             return response

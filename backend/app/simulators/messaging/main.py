@@ -1,7 +1,11 @@
-"""Fake SMS and WhatsApp vendors. SMS silently loses about 2% of messages. State is in memory."""
+"""Fake SMS and WhatsApp vendors. SMS silently loses about 2% of messages and refuses more than 100
+a second. State is in memory.
+"""
 
 import hashlib
 import os
+import time
+from collections import deque
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -20,12 +24,17 @@ class Message(BaseModel):
 class Faults(BaseModel):
     sms_loss_percent: int = 2
     whatsapp_loss_percent: int = 2
+    sms_per_second: int = 100  # 0 is no limit
+    whatsapp_per_second: int = 0
 
 
 def create_simulator(seed: str = "1") -> FastAPI:
     app = create_app("messaging")
     sent: dict[tuple[str, str], int] = {}
     faults = Faults()
+    recent: dict[str, deque] = {c: deque() for c in CHANNELS}  # accepted in the last second
+    peak = dict.fromkeys(CHANNELS, 0)
+    refused = dict.fromkeys(CHANNELS, 0)
 
     def lost(channel: str, message_id: str) -> bool:
         percent = faults.sms_loss_percent if channel == "sms" else faults.whatsapp_loss_percent
@@ -45,6 +54,15 @@ def create_simulator(seed: str = "1") -> FastAPI:
     @app.post("/{channel}/messages")
     async def send(channel: str, body: Message):
         known(channel)
+        now, window = time.monotonic(), recent[channel]
+        while window and window[0] <= now - 1:
+            window.popleft()
+        limit = faults.sms_per_second if channel == "sms" else faults.whatsapp_per_second
+        if limit and len(window) >= limit:
+            refused[channel] += 1
+            raise HTTPException(429, "too many messages")
+        window.append(now)
+        peak[channel] = max(peak[channel], len(window))
         sent[channel, body.id] = sent.get((channel, body.id), 0) + 1
         return {"accepted": True}  # also for messages that will never arrive
 
@@ -57,7 +75,12 @@ def create_simulator(seed: str = "1") -> FastAPI:
 
     @app.get("/ledger")
     async def ledger():
-        return {"messages": len(sent), "sent_more_than_once": sum(n > 1 for n in sent.values())}
+        return {
+            "messages": len(sent),
+            "sent_more_than_once": sum(n > 1 for n in sent.values()),
+            "most_in_a_second": peak,
+            "refused": refused,
+        }
 
     return app
 

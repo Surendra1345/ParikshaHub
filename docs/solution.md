@@ -22,7 +22,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | 4 | No sheet lost or scored twice | Manifest of expected sheets naming only paid candidates, content hashes, key `(barcode, key_version)`; leaving a sheet out is a recorded decision | Done; seat and shift of a sheet are not checked |
 | 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Done; staff can view the stored sheet, and the candidate sees each answer read and accepted |
 | 6 | Publish only when complete and final; nothing early | Publication gate; visibility needs release time and every row | Done. "Final" means the latest key |
-| 7 | Corrections are numbered revisions with a reason | One revision per key version | Done |
+| 7 | Corrections are numbered revisions with a reason, visible to candidates and departments | One revision per key version; each affected department gets a signed notice until it accepts it | Done; a correction needs a new key |
 | 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state; only changed seats are replaced | Done for cards; selections are read from the latest visible revision |
 | 9 | Notified at least once, never twice on a channel | Primary key per candidate, revision and channel; marked before sending; fallback; helpdesk list | Done, with the limit in section 3 |
 | 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions; result page by registration number and date of birth | Done at a basic level |
@@ -38,6 +38,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | Silent SMS loss (about 2%) and late WhatsApp receipts | Receipts are asked for; silence after 30 s counts as unconfirmed | A late receipt can cause a second message on the other channel |
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
+| Departments want changes "at once, even if our server was down" | Signed webhook of the whole list, retried without limit, in revision order | A department long down gets every missed revision, not only the last |
 | "150 questions per shift, with a different paper for each shift" | Scaled down to 75 questions and one key for all shifts | Shifts are still normalised, but a paper per shift is not modelled |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
 | How an applicant proves who they are | An account by email address, proved by a mailed code; the mobile number is secondary. Locally the mail goes to a test server | The mobile number is not verified |
@@ -114,7 +115,13 @@ Each has an automated test and a seeded run against the live system.
 | 4 | Worker killed during admit cards | Passes |
 | 7 | Broken and repeated uploads | Passes |
 | 10 | Revised key with scoring workers killed | Passes |
-| 5, 6, 8, 9, 11–18 | | No runner entry. Parts exist (redelivery after a crash for 11; withdrawing absent sheets for 15) but are not claimed |
+| 11 | Scoring worker crashes halfway through re-scoring | Passes at 20,000 sheets loaded without images; 3 lakh not run |
+| 12 | Results live at the announced minute, lookups with scoring down | Passes; the peak of 556 lookups a second is not shown |
+| 13 | SMS at 100 a second with 2% silent loss | Passes at 2,000 candidates; 9 lakh not run |
+| 16 | A corrupt sheet enters the queue | Passes |
+| 5 | Photo change regenerates one card first | Not built: no photos, no priority queue |
+| 9 | 12,000 paid objections | Not built |
+| 6, 8, 14, 15, 17, 18 | | No runner entry. Parts exist (department notices for 14; withdrawing absent sheets for 15) but are not claimed |
 
 ## 7. Bugs found while testing
 
@@ -131,6 +138,7 @@ Each has an automated test and a seeded run against the live system.
 | Releasing cards on 9 lakh test records | Activation outlasted the web server's wait; applicants without a seat were told nothing | Longer wait; the dashboard says what the card is waiting for |
 | Scenario 10 on a busy machine | An upload failed because a new database connection was given only 2 s | 10 s allowed |
 | Fresh volume | RabbitMQ sometimes failed its first start | Restart policy |
+| Review before scenario 11 | Building the merit list loaded whole objects for every sheet | Only the needed columns are read; inserts in chunks |
 | Scenario 3 on a database used before | The check counted older admit card notices of the same candidates and failed although nothing was wrong | It counts only the card versions the scenario withdrew |
 
 ## 8. Not built
