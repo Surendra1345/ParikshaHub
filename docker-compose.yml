@@ -371,6 +371,25 @@ services:
       notify-worker: { condition: service_started }
       messaging: { condition: service_healthy }
 
+  exam-day:
+    # Candidates sit the examination and the scanning hub uploads their sheets.
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.exam_day"]
+    environment:
+      GATEWAY_URL: http://gateway:3000
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      exam: { condition: service_healthy }
+      ingest-worker: { condition: service_started }
+
   loadtest:
     profiles: ["test"]
     image: parikshahub-app

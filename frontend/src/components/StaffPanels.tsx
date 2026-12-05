@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { postName, usePosts } from "../posts";
-import { parseKey, staffRequest } from "../staff";
+import { parseKey, QUESTIONS, staffRequest } from "../staff";
+import { SheetImage } from "./SheetImage";
 import { Applicants } from "./Applicants";
 
 /** Loads a page of staff data and refreshes it every few seconds. */
@@ -44,7 +45,7 @@ const fields = (event: FormEvent<HTMLFormElement>) => {
 const Problem = ({ text }: { text: string }) => (text ? <p className="alert" role="alert">{text}</p> : null);
 const Status = ({ text }: { text: string }) => (text ? <p role="status">{text}</p> : null);
 
-function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
     <div className="table-scroll">
       <table>
@@ -182,7 +183,7 @@ export function Expert({ session }: { session: string }) {
       <h2>Publish a key</h2>
       <form className="form" onSubmit={publish}>
         <label>
-          100 answers
+          {QUESTIONS} answers
           <textarea name="answers" rows={6} required />
           <small>In question order, separated by spaces. A or AC for accepted options, X for a dropped question.</small>
         </label>
@@ -200,15 +201,22 @@ export function Scanning({ session }: { session: string }) {
   const overview = useStaffData<Overview>(session, "/exam/overview");
   const { data, error, refresh } = useStaffData<{ review: Waiting[]; rescan: Waiting[] }>(session, "/exam/attention");
   const { message, send } = useAction(session, refresh);
+  const [open, setOpen] = useState<{ barcode: string; answers: string | null } | null>(null);
+  const [typed, setTyped] = useState({ barcode: "", answers: "" });
+
+  function show(barcode: string, answers: string | null) {
+    setOpen({ barcode, answers });
+    setTyped({ barcode, answers: answers ?? "" });
+  }
 
   function review(event: FormEvent<HTMLFormElement>) {
-    const value = fields(event);
-    send(
-      `/exam/sheets/${encodeURIComponent(value("barcode"))}/review`,
-      { answers: value("answers").toUpperCase() },
-      "Review saved.",
-    );
+    event.preventDefault();
+    send(`/exam/sheets/${encodeURIComponent(typed.barcode.trim())}/review`, { answers: typed.answers.trim().toUpperCase() }, "Review saved.");
   }
+
+  const view = (sheet: Waiting) => (
+    <button type="button" className="secondary" onClick={() => show(sheet.barcode, sheet.answers)}>View sheet</button>
+  );
 
   return (
     <>
@@ -216,15 +224,28 @@ export function Scanning({ session }: { session: string }) {
       <h2>Sheets by status</h2>
       {overview.data && <Table head={["Status", "Sheets"]} rows={Object.entries(overview.data.sheets)} />}
       <h2>Waiting for review</h2>
-      {data && <Table head={["Barcode", "Batch", "Read as", "Note"]} rows={data.review.map((s) => [s.barcode, s.batch_id, s.answers ?? "—", s.note ?? ""])} />}
+      {data && <Table head={["Barcode", "Batch", "Note", "Image"]} rows={data.review.map((s) => [s.barcode, s.batch_id, s.note ?? "", view(s)])} />}
       <h2>Damaged: scan again</h2>
       {data && <Table head={["Barcode", "Batch", "Note"]} rows={data.rescan.map((s) => [s.barcode, s.batch_id, s.note ?? ""])} />}
+      <h2>Look at any sheet</h2>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          const barcode = fields(event)("barcode");
+          show(barcode, null);
+        }}
+      >
+        <label>Barcode<input name="barcode" required /></label>
+        <button type="submit" className="secondary">View sheet</button>
+      </form>
+      {open && <SheetImage session={session} barcode={open.barcode} readAs={open.answers} />}
       <h2>Record a review</h2>
       <form className="form" onSubmit={review}>
-        <label>Barcode<input name="barcode" required /></label>
+        <label>Barcode<input value={typed.barcode} onChange={(e) => setTyped({ ...typed, barcode: e.target.value })} required /></label>
         <label>
-          Answers<input name="answers" minLength={100} maxLength={100} required />
-          <small>100 characters: A–D, - for blank, * for more than one mark.</small>
+          Answers
+          <textarea rows={3} value={typed.answers} onChange={(e) => setTyped({ ...typed, answers: e.target.value })} minLength={QUESTIONS} maxLength={QUESTIONS} required />
+          <small>{QUESTIONS} characters: A–D, - for blank, * for more than one mark. “View sheet” fills in what was read; correct the doubtful ones.</small>
         </label>
         <p className="muted">The review is recorded under your sign-in.</p>
         <button type="submit">Save review</button>

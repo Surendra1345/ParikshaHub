@@ -4,15 +4,21 @@ import re
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
 from app.services.exam import ingest
+from app.services.exam.api import build_router
+from app.services.exam.marking import valid_key
 from app.services.exam.models import ExamCandidate, Sheet, SheetDecision, UploadAttempt
-from app.services.exam.sheet_image import CorruptImage, read
+from app.services.exam.sheet_image import QUESTIONS, CorruptImage, read
 from app.shared.consumer import handle_once
 from app.shared.events import Event
 from app.shared.models import OutboxEvent
+from app.shared.staff import issue_session
 from app.simulators.scan_hub.sheets import draw, random_answers
+from app.tools.exam_day import paper, sample_key
 from tests.test_admit_cards import MemoryStorage
 
 
@@ -27,7 +33,7 @@ def test_what_is_drawn_is_what_is_read(seed):
 
 
 def test_faint_marks_wrong_barcodes_and_cut_files_are_noticed():
-    image = draw("S-1", "-" * 100, faint=(7,))
+    image = draw("S-1", "-" * QUESTIONS, faint=(7,))
     assert read(image, "S-1")[1] == [7]
     for broken, barcode in ((image[:-1], "S-1"), (image, "S-2"), (b"junk", "S-1")):
         with pytest.raises(CorruptImage):
@@ -116,7 +122,7 @@ async def test_scenario_7_and_invariant_4_under_random_uploads(sessions, seed):
                     sessions, storage, barcode, digest(good), good[: rng.randrange(len(good))]
                 )
             elif action == "other":
-                other = draw(barcode, "A" * 100)
+                other = draw(barcode, "A" * QUESTIONS)
                 await ingest.receive(sessions, storage, barcode, digest(other), other)
             else:
                 await deliver_events(sessions, storage)
@@ -138,8 +144,8 @@ async def test_scenario_7_and_invariant_4_under_random_uploads(sessions, seed):
 @pytest.mark.integration
 async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions):
     storage = MemoryStorage()
-    bad = draw("S-1", "A" * 100)[:-5]
-    faint = draw("S-2", "-" * 100, faint=(3,))
+    bad = draw("S-1", "A" * QUESTIONS)[:-5]
+    faint = draw("S-2", "-" * QUESTIONS, faint=(3,))
     await declare(
         sessions,
         ingest.Manifest(
@@ -157,10 +163,10 @@ async def test_a_corrupt_scan_can_be_replaced_and_a_faint_one_reviewed(sessions)
     state = await ingest.batch_state(sessions, "B-1")
     assert (state["rescan"], state["review"]) == (["S-1"], ["S-2"])
 
-    rescan = draw("S-1", "A" * 100)
+    rescan = draw("S-1", "A" * QUESTIONS)
     await ingest.receive(sessions, storage, "S-1", digest(rescan), rescan)
     await deliver_events(sessions, storage)
-    await ingest.review(sessions, "S-2", "B" * 100, "reviewer")
+    await ingest.review(sessions, "S-2", "B" * QUESTIONS, "reviewer")
     assert {s.status for s in (await sheets(sessions)).values()} == {"READ"}
     async with sessions() as session:
         outcomes = list(await session.scalars(select(UploadAttempt.outcome)))
@@ -197,6 +203,39 @@ async def test_a_withdrawn_sheet_is_flagged_if_it_arrives_and_can_be_restored(se
 
 
 def test_the_review_answer_pattern_accepts_only_a_full_sheet():
-    assert re.fullmatch(ingest.ANSWER_PATTERN, "A-*D" * 25)
-    assert not re.fullmatch(ingest.ANSWER_PATTERN, "E" * 100)
-    assert not re.fullmatch(ingest.ANSWER_PATTERN, "A" * 99)
+    assert re.fullmatch(ingest.ANSWER_PATTERN, ("A-*D" * QUESTIONS)[:QUESTIONS])
+    assert not re.fullmatch(ingest.ANSWER_PATTERN, "E" * QUESTIONS)
+    assert not re.fullmatch(ingest.ANSWER_PATTERN, "A" * (QUESTIONS - 1))
+
+
+@pytest.mark.integration
+async def test_a_stored_sheet_can_be_viewed_by_scanning_staff_and_only_while_unaltered(sessions, monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "s")
+    hub, storage = Hub(2), MemoryStorage()
+    await declare(sessions, hub.manifest())
+    content = hub.files["S-0"]
+    await ingest.receive(sessions, storage, "S-0", digest(content), content)
+    app = FastAPI()
+    app.include_router(build_router(sessions, storage, "machine-token"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://exam") as client:
+
+        async def view(barcode, token="machine-token"):
+            return await client.get(f"/sheets/{barcode}/image", headers={"x-staff-token": token})
+
+        seen = await view("S-0", issue_session("s", "scanning"))
+        assert (seen.status_code, seen.content) == (200, content)
+        assert (await view("S-0", issue_session("s", "finance"))).status_code == 403
+        assert (await client.get("/sheets/S-0/image")).status_code == 401
+        # Declared but never received, and never heard of.
+        assert [(await view(b)).status_code for b in ("S-1", "S-9")] == [404, 404]
+        (key,) = storage.files
+        storage.files[key] = content[:-1]
+        assert (await view("S-0")).status_code == 503
+
+
+def test_the_exam_day_paper_is_repeatable_and_its_faint_questions_go_to_a_person():
+    answers = paper("PH26-1A2B3C4D", faint=(7,))
+    assert answers == paper("PH26-1A2B3C4D", faint=(7,))
+    assert answers != paper("PH26-00000000", faint=(7,))
+    assert read(draw("S-1", answers, (7,)), "S-1") == (answers, [7])
+    assert valid_key(sample_key().split())

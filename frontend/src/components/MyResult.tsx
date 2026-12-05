@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Credentials } from "../applications";
+import { questionRows } from "../results";
 
 export interface Result {
   published: boolean;
@@ -7,7 +8,7 @@ export interface Result {
   reason: string;
   result: {
     normalised: string; rank: number; raw: string | number; correct: number; wrong: number; blank: number;
-    dropped: number; shift: number; post: string | null; key_version: number; changes: { question: number; your_answer: string; old_key: string; new_key: string; change: number }[];
+    dropped: number; shift: number; post: string | null; key_version: number; answers?: string; accepted?: string; changes: { question: number; your_answer: string; old_key: string; new_key: string; change: number }[];
   };
   earlier_revisions: { revision: number; normalised: string; rank: number }[];
 }
@@ -49,11 +50,39 @@ export function ResultView({ data, nameOfPost }: { data: Result | null; nameOfPo
               {" "}({c.change > 0 ? "+" : ""}{c.change} marks).
             </p>
           ))}
+          {data.result.answers && data.result.accepted && (
+            <Answers answers={data.result.answers} accepted={data.result.accepted} raw={data.result.raw} />
+          )}
           {data.earlier_revisions.map((r) => (
             <p className="muted" key={r.revision}>Earlier revision {r.revision}: {r.normalised} marks, rank {r.rank}</p>
           ))}
         </>
       )}
     </>
+  );
+}
+
+function Answers({ answers, accepted, raw }: { answers: string; accepted: string; raw: string | number }) {
+  return (
+    <details>
+      <summary>Your answers, question by question (raw marks {raw})</summary>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">Question</th><th scope="col">Read from your sheet</th><th scope="col">Accepted answer</th><th scope="col">Marks</th></tr>
+          </thead>
+          <tbody>
+            {questionRows(answers, accepted).map((row) => (
+              <tr key={row.question}>
+                <td>{row.question}</td>
+                <td>{row.yours}</td>
+                <td>{row.accepted}</td>
+                <td><span className={`badge ${row.marks > 0 ? "ready" : row.marks < 0 ? "unavailable" : "pending"}`}>{row.marks > 0 ? "+1" : row.marks}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }

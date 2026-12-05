@@ -51,3 +51,5 @@ export async function staffRequest<T>(session: string, path: string, body?: unkn
 
 /** "A, AC, X ..." typed or pasted by the expert, as the list the service wants. */
 export const parseKey = (text: string) => text.toUpperCase().split(/[\s,]+/).filter(Boolean);
+
+export const QUESTIONS = 75;

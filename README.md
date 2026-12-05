@@ -34,7 +34,8 @@ A platform that takes a government recruitment exam from application to final se
 | Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
 | Admit cards: PDF with QR code, batch workers, download, replacement, gate check | Done; no photograph yet |
 | Scenario 4 (workers killed during generation) | Done: automated test and scenario runner |
-| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; basic staff screen, no image view |
+| Answer sheet upload, reading, rescan and review; scanning hub simulator | Done; scanning staff see the sheet beside what was read |
+| Paper of 75 questions; exam day command; candidate sees answers question by question | Done |
 | Scenario 7 (broken, damaged and repeated uploads) | Done: automated test and scenario runner |
 | Scoring, revised keys, normalisation, merit list and post selection | Done |
 | Result publication at a set time, with reasons and earlier revisions | Done |
@@ -114,7 +115,7 @@ parikshahub/
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets), messaging (SMS and WhatsApp)
-│   │   └── tools/              scenario runner, load test, API document generator, server secrets check
+│   │   └── tools/              scenario runner, exam day, load test, API document generator, server secrets check
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
 │   │   ├── script.py.mako      template for new migrations
@@ -155,7 +156,7 @@ parikshahub/
 │   │   ├── posts.ts            loads posts and checks qualification
 │   │   ├── *.test.ts           unit tests
 │   │   ├── cards.ts            admit card calls
-│   │   ├── components/             Layout, ExamInfo, PostChoices, AdmitCard
+│   │   ├── components/             Layout, ExamInfo, PostChoices, AdmitCard, SheetImage
 │   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, Verify, RolePage, SystemStatus, Results, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
@@ -370,6 +371,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 |---|---|
 | `POST /exam/batches` | The hub declares its sheets with a SHA-256 for each file |
 | `POST /exam/sheets/{barcode}/image` | Send one file (`x-sha256`) |
+| `GET /exam/sheets/{barcode}/image` | Scanning or controller: the stored file, if it is unaltered |
 | `GET /exam/batches/{id}` | What is missing, needs a new scan, or waits for review |
 | `POST /exam/sheets/{barcode}/review` | A person enters the answers of a doubtful sheet |
 | `GET /exam/outstanding` | Sheets holding up scoring, and those left out |
@@ -381,7 +383,25 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 - After a broken connection the hub asks what is missing and sends only that.
 - A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
 - The ingest worker reads each sheet once. Faint marks go to a person.
-- The sheet is a simplified image with one fixed cell for each of 100 questions and 4 options. Real scanning is out of scope.
+- The sheet is a simplified image with one fixed cell for each of 75 questions and 4 options. Real scanning is out of scope.
+- On the scanning screen the operator opens a doubtful sheet (or any sheet by barcode), sees its bubbles beside what was read, and corrects the answers.
+- The paper is scaled down: the brief has 150 questions and a different paper for each shift; this build has 75 and one key for all shifts. A database that already holds 100-question sheets or keys cannot be scored with this version: start from empty volumes (`docker compose down -v` deletes all local data).
+
+### Exam day
+
+Candidates with a released admit card can be made to sit the examination. The command draws a made-up paper for each, declares it as a hub would and uploads it. It prints a made-up answer key to paste into the expert's screen.
+
+```bash
+docker compose run --rm exam-day --all
+```
+
+For one candidate, with question 7 marked faintly so that it goes to the scanning operator:
+
+```bash
+docker compose run --rm exam-day PH26-1A2B3C4D --faint 7
+```
+
+Replace the registration number with one shown in an applicant's account. The same candidate always gets the same paper.
 
 ## Sign-in and demo logins
 
@@ -423,10 +443,10 @@ The controller's screen lists applicants fifty at a time, with search and a fee 
 
 | Request (through the gateway) | Who | Purpose |
 |---|---|---|
-| `POST /exam/keys` | staff | Publish an answer key (100 entries: `A`, `AC`, or `X` for dropped) and score every sheet |
+| `POST /exam/keys` | staff | Publish an answer key (75 entries: `A`, `AC`, or `X` for dropped) and score every sheet |
 | `GET /exam/overview` | staff | Sheets, keys, merit list revisions |
 | `POST /exam/revisions/{n}/publish` | staff | Send a revision for publication with `release_at` |
-| `GET /results/results/{id}` | candidate (`x-applicant-token`) | Result, why it changed, earlier revisions |
+| `GET /results/results/{id}` | candidate (`x-applicant-token`) | Result with each answer and the accepted ones, why it changed, earlier revisions |
 | `POST /results/results/lookup` | anyone with the registration number and date of birth | The same, without signing in |
 | `GET /notify/counts`, `GET /notify/unreached` | staff | Delivery state and the helpdesk list |
 
@@ -555,6 +575,7 @@ The web server sends `/api/results/results/…` straight to the results service,
 - API description pages are off in running services (`API_DOCS=true` shows them); see `docs/openapi.yaml`.
 - Duplicate registrations are refused only for the same name, mobile and date of birth.
 - Fee waivers, objection payments and a finance screen are not built.
+- The candidate sees what was read from their sheet, not the sheet image. Results published before this change have no answer table.
 - The gateway simulator keeps its orders in memory.
 - Callbacks have a signature but no expiry; repeats are harmless.
 - Alerts are log lines only. Nothing sends them to a person yet.
