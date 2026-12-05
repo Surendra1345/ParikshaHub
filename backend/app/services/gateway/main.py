@@ -9,6 +9,8 @@ app = create_app("gateway")
 app.include_router(build_proxy("registration", SERVICES["registration"]))
 app.include_router(build_proxy("allocation", SERVICES["allocation"]))
 app.include_router(build_proxy("exam", SERVICES["exam"]))
+app.include_router(build_proxy("results", SERVICES["results"]))
+app.include_router(build_proxy("notify", SERVICES["notify"]))
 
 
 @app.get("/status")

@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.services.allocation.models import AllocationBase
 from app.services.exam.models import ExamBase
+from app.services.notify.models import NotifyBase
 from app.services.registration.models import RegistrationBase
+from app.services.results.models import ResultsBase
 from app.shared.models import Base
 
 
@@ -38,6 +40,8 @@ async def sessions():
             await connection.run_sync(RegistrationBase.metadata.create_all)
             await connection.run_sync(AllocationBase.metadata.create_all)
             await connection.run_sync(ExamBase.metadata.create_all)
+            await connection.run_sync(ResultsBase.metadata.create_all)
+            await connection.run_sync(NotifyBase.metadata.create_all)
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()

@@ -10,6 +10,7 @@ import os
 import random
 import sys
 import time
+from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -21,6 +22,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.services.allocation.card_pdf import signature
 from app.services.allocation.demo import demo_candidates
 from app.services.allocation.runs import CHECKS
+from app.services.exam.marking import mark
 from app.shared.broker import Publisher
 from app.shared.clock import SharedClock
 from app.shared.districts import DISTRICTS
@@ -448,7 +450,241 @@ def sha(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4, 7: scenario_7}
+INDEPENDENT_NORMALISATION = """
+    WITH marks AS (
+        SELECT m.applicant_id, m.shift, m.normalised, s.quarters / 4.0 AS raw
+        FROM merit m JOIN result_revision r ON r.number = m.revision
+        JOIN score s ON s.barcode = m.barcode AND s.key_version = r.key_version
+        WHERE m.revision = :revision),
+    shift AS (SELECT shift, avg(raw) AS mean, stddev_pop(raw) AS sd FROM marks GROUP BY shift),
+    overall AS (SELECT avg(raw) AS mean, stddev_pop(raw) AS sd FROM marks)
+    SELECT count(*) FROM marks JOIN shift USING (shift), overall
+    WHERE abs(marks.normalised - CASE WHEN shift.sd = 0 THEN overall.mean
+        ELSE (marks.raw - shift.mean) / shift.sd * overall.sd + overall.mean END) > 0.0050001
+"""
+
+
+async def scenario_10(args: argparse.Namespace, report: Report) -> None:
+    """The revised key changes 3 answers and drops 1 question; a scoring worker is also killed."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["EXAM_DATABASE_URL"])
+    redis = Redis.from_url(os.environ["REDIS_URL"])
+    clock = SharedClock(redis)
+    run = f"{args.seed}-{uuid4().hex[:8]}"
+    count = args.applicants if args.applicants_given else 1200
+    # Fresh IDs, so the scenario can be run again on the same database.
+    people = [replace(p, id=str(uuid4())) for p in demo_candidates(args.seed, count)]
+    token = f"token-{run}"
+    publisher = Publisher(os.environ["RABBITMQ_URL"])
+    for p in people:
+        event = fee_settled(p)
+        event.payload.update(
+            token_hash=sha(token.encode()), mobile="9000000000", post_preferences=["D01-OF", "D01-JA"]
+        )
+        await publisher.publish(event)
+    await publisher.close()
+
+    async def scalar(query: str, **values):
+        async with database.connect() as connection:
+            return await connection.scalar(text(query), values)
+
+    truth = {f"S{run}-{i:05d}": random_answers(rng) for i in range(count)}
+    files = {barcode: draw(barcode, answers) for barcode, answers in truth.items()}
+    owners = dict(zip(truth, people, strict=True))
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"], headers={"x-staff-token": os.environ["STAFF_TOKEN"]}, timeout=120
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        print(f"uploading {count} answer sheets")
+        order = sorted(files)
+        for start in range(0, count, 500):
+            part = order[start : start + 500]
+            await call(
+                "POST",
+                "/exam/batches",
+                json={
+                    "batch_id": f"s10-{run}-{start}",
+                    "hub_id": "hub-sim",
+                    "sheets": [
+                        {
+                            "barcode": b,
+                            "applicant_id": owners[b].id,
+                            "shift": rng.randrange(1, 4),
+                            "sha256": sha(files[b]),
+                        }
+                        for b in part
+                    ],
+                },
+            )
+        for start in range(0, count, 16):
+            await asyncio.gather(
+                *(
+                    call(
+                        "POST",
+                        f"/exam/sheets/{b}/image",
+                        content=files[b],
+                        headers={"x-sha256": sha(files[b])},
+                    )
+                    for b in order[start : start + 16]
+                )
+            )
+        overview = lambda: call("GET", "/exam/overview")  # noqa: E731
+        await wait_for(overview, lambda o: set(o["sheets"]) == {"READ"}, "every sheet to be read", 600)
+        await wait_for(
+            lambda: scalar(
+                "SELECT count(*) FROM exam_candidate WHERE token_hash = :t", t=sha(token.encode())
+            ),
+            lambda n: n == count,
+            "candidate details",
+        )
+        total = await scalar("SELECT count(*) FROM sheet")
+
+        async def score(answers: list[str], reason: str, crash: bool) -> tuple[int, int]:
+            expected = 1 + len((await overview())["keys"])
+            if crash:
+                await redis.set(f"fault:scoring:{expected}", 2, ex=3600)
+            version = (await call("POST", "/exam/keys", json={"answers": answers, "reason": reason}))[
+                "version"
+            ]
+            started = time.monotonic()
+            done = await wait_for(
+                overview,
+                lambda o: any(r["key_version"] == version for r in o["revisions"]),
+                "the merit list",
+                900,
+            )
+            print(f"  key {version}: merit list after {time.monotonic() - started:.1f}s")
+            return version, next(r["number"] for r in done["revisions"] if r["key_version"] == version)
+
+        provisional = [rng.choice("ABCD") for _ in range(100)]
+        first_key, first = await score(provisional, "provisional key", crash=False)
+        now = await clock.now()
+        await call("POST", f"/exam/revisions/{first}/publish", json={"release_at": now.isoformat()})
+        someone = order[0]
+        path = f"/results/results/{owners[someone].id}"
+        mine = {"x-applicant-token": token}
+
+        async def result():
+            response = await api.get(path, headers=mine)
+            return response.json() if response.status_code == 200 else {}
+
+        await wait_for(result, lambda r: r.get("revision") == first, "the provisional result", 300)
+
+        revised = list(provisional)
+        changed = sorted(rng.sample(range(100), 4))
+        for q in changed[:3]:
+            revised[q] = rng.choice([c for c in "ABCD" if c != provisional[q]])
+        revised[changed[3]] = "X"
+        print(
+            f"fault: scoring workers are killed while rescoring; questions {[q + 1 for q in changed]} change"
+        )
+        key, second = await score(revised, "3 answers corrected, 1 question dropped", crash=True)
+        report.check(
+            "planned worker kills still waiting", max(int(await redis.get(f"fault:scoring:{key}") or 0), 0), 0
+        )
+        report.check(
+            "invariant 4: every sheet scored exactly once with the new key",
+            await scalar("SELECT count(*) FROM score WHERE key_version = :k", k=key),
+            total,
+        )
+        async with database.connect() as connection:
+            scores = (
+                await connection.execute(
+                    text("SELECT barcode, quarters FROM score WHERE key_version = :k AND barcode = ANY(:b)"),
+                    {"k": key, "b": order},
+                )
+            ).all()
+        report.check(
+            "marks that differ from an independent count",
+            sum(q != mark(truth[b], revised).quarters for b, q in scores),
+            0,
+        )
+        report.check(
+            "normalised marks that differ from SQL's own calculation",
+            await scalar(INDEPENDENT_NORMALISATION, revision=second),
+            0,
+        )
+
+        release = await clock.now() + timedelta(hours=1)
+        await call("POST", f"/exam/revisions/{second}/publish", json={"release_at": release.isoformat()})
+        results = create_async_engine(os.environ["RESULTS_DATABASE_URL"])
+
+        async def arrived():
+            async with results.connect() as connection:
+                return await connection.scalar(
+                    text("SELECT received = total FROM publication WHERE revision = :r"), {"r": second}
+                )
+
+        await wait_for(arrived, bool, "the revised rows", 300)
+        report.check(
+            "invariant 6: nothing new visible before the minute", (await result())["revision"], first
+        )
+        print("moving the test clock past the release time")
+        try:
+            await clock.set(release + timedelta(seconds=5))
+            seen = await wait_for(result, lambda r: r.get("revision") == second, "the revised result", 120)
+            report.check(
+                "invariant 7: a numbered revision with its reason",
+                seen["reason"],
+                "3 answers corrected, 1 question dropped",
+            )
+            report.check(
+                "candidate sees why: changed questions",
+                [c["question"] for c in seen["result"]["changes"]],
+                [q + 1 for q in changed],
+            )
+            report.check(
+                "earlier revision still listed", [r["revision"] for r in seen["earlier_revisions"]][0], first
+            )
+            stranger = await api.get(path, headers={"x-applicant-token": "guess"})
+            report.check("invariant 10: someone else's token sees nothing", stranger.status_code, 404)
+
+            notify = create_async_engine(os.environ["NOTIFY_DATABASE_URL"])
+            ids = [UUID(p.id) for p in people]
+
+            async def outcomes() -> tuple[int, int]:
+                """Candidates reached, and candidates both channels failed (listed for follow-up)."""
+                async with notify.connect() as connection:
+                    row = (
+                        await connection.execute(
+                            text(
+                                "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
+                                "SELECT bool_or(status = 'DELIVERED') AS ok, "
+                                "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
+                                "WHERE revision = :r AND applicant_id = ANY(:ids) GROUP BY applicant_id) x"
+                            ),
+                            {"r": second, "ids": ids},
+                        )
+                    ).one()
+                return row[0], row[1]
+
+            # Move time on so overdue receipts are checked and the other channel is tried.
+            deadline = time.monotonic() + 300
+            while sum(await outcomes()) < count and time.monotonic() < deadline:
+                await clock.set(await clock.now() + timedelta(seconds=40))
+                await asyncio.sleep(3)
+            reached, unreachable = await outcomes()
+            print(f"  {reached} reached; {unreachable} lost on both channels")
+            report.check(
+                "invariant 9: every candidate reached or listed as unreachable", reached + unreachable, count
+            )
+            async with httpx.AsyncClient(base_url=os.environ["MESSAGING_URL"]) as vendor:
+                ledger = (await vendor.get("/ledger")).json()
+            report.check("invariant 9: messages sent twice on one channel", ledger["sent_more_than_once"], 0)
+            await notify.dispose()
+        finally:
+            await clock.reset()
+        await results.dispose()
+    await database.dispose()
+
+
+SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4, 7: scenario_7, 10: scenario_10}
 
 
 def main() -> None:

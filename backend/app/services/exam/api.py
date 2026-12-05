@@ -1,7 +1,10 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from datetime import datetime
 
-from app.services.exam import ingest
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
+
+from app.services.exam import ingest, scoring
+from app.services.exam.marking import valid_key
 from app.shared.staff import require_staff
 from app.shared.storage import Storage
 
@@ -11,6 +14,24 @@ LARGEST_SHEET = 200_000  # bytes
 class Review(BaseModel):
     answers: str = Field(pattern=ingest.ANSWER_PATTERN)
     reviewer: str = Field(min_length=1, max_length=60)
+
+
+class NewKey(BaseModel):
+    answers: list[str]
+    reason: str = Field(min_length=3, max_length=300)
+
+    @field_validator("answers")
+    @classmethod
+    def whole_key(cls, value: list[str]) -> list[str]:
+        if not valid_key(value):
+            raise ValueError(
+                "give 100 entries: accepted options such as A or AC, or X for a dropped question"
+            )
+        return value
+
+
+class Release(BaseModel):
+    release_at: AwareDatetime
 
 
 def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> APIRouter:
@@ -54,5 +75,26 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
         return {"status": "READ"}
+
+    @router.get("/overview")
+    async def overview():
+        return await scoring.overview(sessions)
+
+    @router.post("/keys", status_code=202)
+    async def key(body: NewKey):
+        try:
+            return {"version": await scoring.publish_key(sessions, body.answers, body.reason)}
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+
+    @router.post("/revisions/{number}/publish", status_code=202)
+    async def publish(number: int, body: Release):
+        release_at: datetime = body.release_at
+        try:
+            return {"candidates": await scoring.publish_revision(sessions, number, release_at)}
+        except ingest.NotFound as error:
+            raise HTTPException(404, "revision not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
 
     return router

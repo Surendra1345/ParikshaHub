@@ -41,8 +41,25 @@ ALLOCATION_RUN = Subscription("allocation.run", ("AllocationRequested",))
 ADMIT_CARDS = Subscription("admitcard.bulk", ("AdmitCardBatchRequested",))
 
 SHEET_INGEST = Subscription("ingest.sheet", ("SheetUploaded",))
+EXAM_INTAKE = Subscription("exam.intake", ("FeeSettled",))
+SCORING = Subscription("scoring.batch", ("ScoreBatchRequested",))
+MERIT = Subscription("scoring.merit", ("ScoringCompleted",))
+RESULTS_INTAKE = Subscription("results.intake", ("ResultsPrepared",))
+NOTIFY_INTAKE = Subscription("notify.intake", ("FeeSettled",))
+NOTIFY_RESULTS = Subscription("notify.results", ("ResultPublished",))
 
-SUBSCRIPTIONS: tuple[Subscription, ...] = (ALLOCATION_INTAKE, ALLOCATION_RUN, ADMIT_CARDS, SHEET_INGEST)
+SUBSCRIPTIONS: tuple[Subscription, ...] = (
+    ALLOCATION_INTAKE,
+    ALLOCATION_RUN,
+    ADMIT_CARDS,
+    SHEET_INGEST,
+    EXAM_INTAKE,
+    SCORING,
+    MERIT,
+    RESULTS_INTAKE,
+    NOTIFY_INTAKE,
+    NOTIFY_RESULTS,
+)
 
 
 def _dead_letter_to(queue: str) -> dict:

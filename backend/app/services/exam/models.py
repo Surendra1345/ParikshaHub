@@ -1,7 +1,9 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -49,3 +51,73 @@ class UploadAttempt(ExamBase):
     sha256: Mapped[str]
     outcome: Mapped[str]  # stored | repeat | damaged | conflict
     received_at: Mapped[datetime]
+
+
+class ExamCandidate(ExamBase):
+    """Learned from FeeSettled: needed to break ties, choose posts and authorise result views."""
+
+    __tablename__ = "exam_candidate"
+
+    applicant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    date_of_birth: Mapped[str]
+    post_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
+    token_hash: Mapped[str]
+
+
+class AnswerKey(ExamBase):
+    __tablename__ = "answer_key"
+
+    version: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    answers: Mapped[list[str]] = mapped_column(ARRAY(String))
+    reason: Mapped[str]
+    published_at: Mapped[datetime]
+
+
+class ScoringBatch(ExamBase):
+    __tablename__ = "scoring_batch"
+
+    key_version: Mapped[int] = mapped_column(ForeignKey("answer_key.version"), primary_key=True)
+    batch: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    done: Mapped[bool]
+
+
+class Score(ExamBase):
+    """Invariant 4: one score per sheet and key. Invariant 5: it names the image and the key."""
+
+    __tablename__ = "score"
+
+    barcode: Mapped[str] = mapped_column(ForeignKey("sheet.barcode"), primary_key=True)
+    key_version: Mapped[int] = mapped_column(ForeignKey("answer_key.version"), primary_key=True, index=True)
+    image_sha256: Mapped[str]
+    correct: Mapped[int]
+    wrong: Mapped[int]
+    blank: Mapped[int]
+    dropped: Mapped[int]
+    quarters: Mapped[int]
+
+
+class Revision(ExamBase):
+    """One normalisation and merit list. Never edited: a correction is the next number."""
+
+    __tablename__ = "result_revision"
+
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    key_version: Mapped[int] = mapped_column(ForeignKey("answer_key.version"), unique=True)
+    reason: Mapped[str]
+    created_at: Mapped[datetime]
+    statistics: Mapped[dict] = mapped_column(JSONB)
+    candidates: Mapped[int]
+    release_at: Mapped[datetime | None]
+
+
+class Merit(ExamBase):
+    __tablename__ = "merit"
+    __table_args__ = (UniqueConstraint("revision", "rank", name="merit_one_per_rank"),)
+
+    revision: Mapped[int] = mapped_column(ForeignKey("result_revision.number"), primary_key=True)
+    applicant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    barcode: Mapped[str]
+    shift: Mapped[int]
+    normalised: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    rank: Mapped[int]
+    post: Mapped[str | None]
