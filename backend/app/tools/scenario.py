@@ -67,6 +67,7 @@ async def scenario_1(args: argparse.Namespace, report: Report) -> None:
                 "home_district": rng.choice(DISTRICTS),
                 "qualification": "graduate",
                 "declaration": True,
+                "post_preferences": ["D01-OF", "D01-JA"],
                 "date_of_birth": f"{rng.randrange(1985, 2006)}-{rng.randrange(1, 13):02d}-15",
                 "district_preferences": rng.sample(DISTRICTS, 3),
             },

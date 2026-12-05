@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.services.registration.api import NewApplication, age_on
 from app.shared.districts import DISTRICTS
+from app.shared.posts import BY_CODE, POSTS
 
 VALID = {
     "name": "Demo Candidate",
@@ -20,6 +21,7 @@ VALID = {
     "qualification": "graduate",
     "needs_scribe": True,
     "district_preferences": list(DISTRICTS[:3]),
+    "post_preferences": ["D01-OF", "D01-JA"],
     "declaration": True,
 }
 
@@ -39,11 +41,22 @@ def test_a_complete_application_is_accepted():
         {"district_preferences": [DISTRICTS[0], DISTRICTS[0], DISTRICTS[1]]},
         {"district_preferences": [DISTRICTS[0], DISTRICTS[1], "Elsewhere"]},
         {"declaration": False},
+        {"post_preferences": []},
+        {"post_preferences": ["D01-JA", "D01-JA"]},
+        {"post_preferences": ["NOPE"]},
+        {"qualification": "12th"},  # too low for the officer post
+        {"post_preferences": [f"D{n:02d}-JA" for n in range(1, 7)]},
     ],
 )
 def test_an_incomplete_or_wrong_application_is_refused(change):
     with pytest.raises(ValidationError):
         NewApplication(**{**VALID, **change})
+
+
+def test_the_catalogue_matches_the_brief():
+    assert len({post.department for post in POSTS}) == 40
+    assert sum(post.vacancies for post in POSTS) == 3200
+    assert len(BY_CODE) == len(POSTS)
 
 
 def test_age_counts_the_birthday_itself():

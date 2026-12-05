@@ -31,6 +31,7 @@ class Applicant(RegistrationBase):
     needs_wheelchair_access: Mapped[bool]
     needs_scribe: Mapped[bool]
     district_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
+    post_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     applied_at: Mapped[datetime]
     status: Mapped[str]  # PENDING_FEE | CONFIRMED
 

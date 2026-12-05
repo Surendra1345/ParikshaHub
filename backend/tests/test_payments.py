@@ -76,6 +76,7 @@ async def new_applicant(sessions):
             qualification="graduate",
             needs_wheelchair_access=False,
             needs_scribe=False,
+            post_preferences=["D01-JA"],
             date_of_birth=date(2000, 1, 1),
             district_preferences=["a", "b", "c"],
             applied_at=datetime.now(UTC),

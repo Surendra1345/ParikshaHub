@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { genders, latestBirthDate, qualifications, readForm, summary, type NewApplication } from "../applications";
+import { ExamInfo } from "../components/ExamInfo";
+import { PostChoices } from "../components/PostChoices";
 import { districts } from "../districts";
+import { postName, usePosts } from "../posts";
 
 function Options({ values }: { values: [string, string][] }) {
   return (
@@ -27,6 +30,12 @@ export function Details({ rows }: { rows: [string, string][] }) {
 export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (details: NewApplication) => void }) {
   const [review, setReview] = useState<NewApplication | null>(null);
   const [error, setError] = useState("");
+  const [qualification, setQualification] = useState("");
+  const { posts, failed } = usePosts();
+  const nameOfPost = (code: string) => {
+    const post = posts.find((p) => p.code === code);
+    return post ? postName(post) : code;
+  };
 
   function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,6 +51,8 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
 
   return (
     <>
+      {!review && <ExamInfo />}
+      {failed && <p className="alert" role="alert">The list of posts could not be loaded. Reload the page.</p>}
       <form className="form" onSubmit={check} hidden={review !== null}>
         <p className="muted">All fields are required unless marked optional.</p>
 
@@ -74,12 +85,14 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
           <legend>3. Education</legend>
           <label>
             Highest qualification completed
-            <select name="qualification" required defaultValue=""><Options values={Object.entries(qualifications)} /></select>
+            <select name="qualification" required value={qualification} onChange={(e) => setQualification(e.target.value)}><Options values={Object.entries(qualifications)} /></select>
           </label>
         </fieldset>
 
+        <PostChoices posts={posts} qualification={qualification} />
+
         <fieldset>
-          <legend>4. Exam centre preferences</legend>
+          <legend>5. Exam centre preferences</legend>
           <p className="muted">Choose three different districts, most preferred first.</p>
           {["First", "Second", "Third"].map((label, i) => (
             <label key={label}>
@@ -90,13 +103,13 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
         </fieldset>
 
         <fieldset>
-          <legend>5. Accessibility needs (optional)</legend>
+          <legend>6. Accessibility needs (optional)</legend>
           <label className="check"><input type="checkbox" name="needs_wheelchair_access" />I need a wheelchair accessible room</label>
           <label className="check"><input type="checkbox" name="needs_scribe" />I need a scribe</label>
         </fieldset>
 
         <fieldset>
-          <legend>6. Declaration</legend>
+          <legend>7. Declaration</legend>
           <label className="check">
             <input type="checkbox" name="declaration" required />
             The details above are correct. I understand this is a demonstration and I have not entered real personal data.
@@ -111,7 +124,7 @@ export function ApplicationForm({ busy, onSubmit }: { busy: boolean; onSubmit: (
         <section className="panel">
           <h2>Check your details</h2>
           <p className="muted">Nothing has been sent yet. The details cannot be changed after you submit.</p>
-          <Details rows={summary(review)} />
+          <Details rows={summary(review, nameOfPost)} />
           <div className="actions">
             <button className="secondary" onClick={() => setReview(null)}>Edit details</button>
             <button disabled={busy} onClick={() => onSubmit(review)}>Submit application</button>

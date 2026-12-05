@@ -16,6 +16,7 @@ A platform that takes a government recruitment exam from application to final se
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
 | Test clock and trace ID | Library done; no clock endpoint yet |
 | Web app: home, role pages, system status, application form and fee payment | Done; no sign-in yet |
+| Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
 | Payment gateway simulator and payment worker | Done |
 | Scenario 1 (timeout, repeated and late callback) | Done: automated test and scenario runner |
@@ -69,6 +70,7 @@ parikshahub/
 │   │       ├── signing.py      signs and checks callbacks
 │   │       ├── staff.py        staff token check
 │   │       ├── districts.py    the 30 fictional districts
+│   │       ├── posts.py        departments, posts, duties, vacancies and pay
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
 │   │   ├── simulators/payment_gateway/  fake gateway with fault switches
@@ -103,9 +105,10 @@ parikshahub/
 │   │   ├── api.ts              calls the gateway
 │   │   ├── applications.ts     application data and calls
 │   │   ├── districts.ts        the district list shown in the form
+│   │   ├── posts.ts            loads posts and checks qualification
 │   │   ├── *.test.ts           unit tests
-│   │   ├── components/Layout.tsx   header, menu and footer
-│   │   └── pages/              Home, Apply, ApplicationForm, Allocation, RolePage, SystemStatus, NotFound
+│   │   ├── components/             Layout, ExamInfo, PostChoices
+│   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, RolePage, SystemStatus, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -184,18 +187,21 @@ Stop with `docker compose down` (add `-v` to delete all local data).
 
 ## Application and fee
 
-Apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
+See what can be applied for at http://127.0.0.1:5173/posts, then apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
+
+The catalogue has 40 departments, 120 posts and 3,200 vacancies, each with duties, minimum qualification and pay. All of it is made up (`GET /registration/posts`). An applicant chooses one to five posts in order of preference and only those the qualification allows; the server checks this too.
 
 | Section | Asked for |
 |---|---|
 | Personal | Full name, guardian's name, date of birth (18 or older), gender |
 | Contact | Mobile number, email, address, PIN code, home district |
 | Education | Highest qualification |
+| Posts | One to five, in order of preference |
 | Exam centre | Three different districts in order of preference |
 | Accessibility (optional) | Wheelchair accessible room, scribe |
 | Declaration | Must be ticked |
 
-The server checks the same rules as the form. The districts are 30 fictional names. The minimum age of 18 is an assumption; the brief gives none. `FeeSettled` carries the preferences and accessibility needs for seat allocation.
+The server checks the same rules as the form. The districts are 30 fictional names. The minimum age of 18 is an assumption; the brief gives none. `FeeSettled` carries the district and post preferences and accessibility needs for seat allocation.
 
 | Request (through the gateway) | Purpose |
 |---|---|
@@ -322,7 +328,7 @@ ruff check . && pytest
 - Staff screens use one shared token until role sign-in is built.
 - Candidates cannot see their seat yet; that comes with admit cards.
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
-- No photo or document upload yet, no upper age limit, and no post preferences.
+- No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
 - Mobile numbers and email addresses are checked for format only, not verified.
 - There is no sign-in. An application is protected only by its private token, which the web app keeps for the browser tab.
 - One person can submit two applications; duplicates are not detected.
