@@ -67,6 +67,10 @@ services:
     environment:
       FAULTS_ENABLED: "false"
 
+  demo-data:
+    environment:
+      DEMO_DATA: "false"
+
   web:
     # This computer only, until a TLS proxy is in front. WEB_ADDRESS=0.0.0.0:80 opens it without TLS.
     ports: !override ["${WEB_ADDRESS:-127.0.0.1:5173}:80"]

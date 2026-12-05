@@ -324,6 +324,36 @@ services:
       interval: 5s
       retries: 20
 
+  demo-data:
+    # Fills an empty platform with made-up data, then idles. See backend/app/tools/seed.py.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.tools.seed"]
+    environment:
+      DEMO_DATA: ${DEMO_DATA:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password-1}
+      GATEWAY_URL: http://gateway:3000
+      MAIL_API_URL: http://mail:8025
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/demo-data-ready"]
+      interval: 3s
+      retries: 120
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      payment-gateway: { condition: service_healthy }
+      payment-worker: { condition: service_started }
+      allocation-worker: { condition: service_started }
+      admit-card-worker: { condition: service_started }
+      mail: { condition: service_started }
+
   payment-worker:
     # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
     image: parikshahub-app
