@@ -49,6 +49,7 @@ The start stops if a secret is missing or still an example value, and fault swit
 | A key is refused: sheets are not read | `GET /exam/outstanding` | Rescan or review; or leave the sheet out on the controller screen |
 | A centre cannot be used | | Close it on the allocation screen, then run, activate and release |
 | A published result is wrong | | Publish a new key or revision with a reason; earlier ones stay listed |
+| A department has not received a notice | `GET /results/department-notices` | Nothing to resend: it is retried until accepted; contact the department |
 | A worker dies | | Nothing: the broker redelivers and the batch runs again |
 
 There is no automated backup, metrics dashboard or alert delivery. On a server, at least dump the databases before allocation and before publication:
@@ -56,6 +57,21 @@ There is no automated backup, metrics dashboard or alert delivery. On a server, 
 ```bash
 docker compose exec -T postgres pg_dumpall -U postgres > backup.sql
 ```
+
+## Rough monthly cost
+
+An estimate for running at this scale in one cloud region, not a quotation: list prices change and were not checked for this document. Amounts are in rupees.
+
+| Part | Ordinary month | Exam peak weeks |
+|---|---|---|
+| Application and worker servers (2 × 4 vCPU, 16 GB; 8 in peaks) | 25,000 | 1,00,000 |
+| Managed PostgreSQL with a standby (4 vCPU, 32 GB; larger in peaks) | 35,000 | 70,000 |
+| RabbitMQ (3 nodes) and Redis | 20,000 | 20,000 |
+| Object storage (about 20 lakh cards and sheet images) and traffic | 3,000 | 12,000 |
+| Load balancer, logs, monitoring, backups | 8,000 | 15,000 |
+| **Total** | **about 90,000** | **about 2,20,000** |
+
+Messages are the larger cost and are per exam, not per month: at an assumed ₹0.15 an SMS and ₹0.35 a WhatsApp message, each notice to 9 lakh candidates costs about ₹1.4 lakh by SMS or ₹3.2 lakh by WhatsApp.
 
 ## Measured numbers
 
@@ -74,7 +90,7 @@ All on one laptop (Apple silicon, 8 GB memory, about 4 GB given to Docker) runni
 
 - **Admit cards are the slowest step.** At about 20 a second, 9 lakh cards take over 12 hours with two workers. They are released days ahead, but a server run needs more workers, and the speed-up has not been measured.
 - **The result lookup target (556 a second on average) has not been shown.** The best run on the laptop reached about two thirds of it while the machine was swapping. It must be measured again on the server, with the load generator on another machine.
-- **9 lakh notices in 30 minutes has not been measured.** The notify worker sends one message at a time and does not yet pace itself to a vendor's limit. Payment and card-release messages now share that queue, and mail is sent one at a time beside it.
+- **9 lakh notices in 30 minutes has not been measured, and SMS alone cannot do it.** SMS is paced at 95 a second, so 9 lakh would take about 2.6 hours; the target depends on WhatsApp, whose capacity is unknown. Payment and card-release messages share the queue, and mail is sent one at a time beside it.
 - Scoring all 9 lakh sheets has not been run.
 
 ## Load test

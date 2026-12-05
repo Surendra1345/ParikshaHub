@@ -13,7 +13,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**The path from application to published result works, including all five minimum scenarios (1, 2, 4, 7 and 10) and scenario 3.** This section is updated with every change.
+**The path from application to published result works, including the five minimum scenarios (1, 2, 4, 7, 10) and scenarios 3, 11, 12, 13 and 16.** Scenarios 5 and 9 (photos, objections) are not built. This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -23,7 +23,10 @@ A platform that takes a government recruitment exam from application to final se
 | CI (lint, tests, stack start) | Added |
 | Database migrations (outbox and inbox tables) | Done |
 | Messaging: outbox relay, inbox, retries, dead-letter queues | Done |
-| Test clock and trace ID | Library done; no clock endpoint yet |
+| Test clock and fault controls under `/test`; trace ID | Done |
+| Demo data loaded on start | Done |
+| Department simulator; signed selection notices, sent until accepted | Done |
+| Scenarios 11 (scoring crash), 12 (result day), 13 (SMS limit and loss), 16 (corrupt sheet) | Done: scenario runner |
 | Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
@@ -63,6 +66,7 @@ parikshahub/
 │   │   │   ├── gateway/
 │   │   │   │   ├── main.py     the gateway app and /status
 │   │   │   │   ├── status.py   asks every service whether it is ready
+│   │   │   │   ├── controls.py test clock and fault switches
 │   │   │   │   └── proxy.py    forwards requests to a service
 │   │   │   ├── registration/       applications and payments
 │   │   │   │   ├── main.py         the service app
@@ -111,11 +115,13 @@ parikshahub/
 │   │       ├── staff.py        staff sessions and machine token
 │   │       ├── storage.py      reads and writes files in the S3 store
 │   │       ├── districts.py    the 30 fictional districts
+│   │       ├── departments.py  department codes and notice signatures
+│   │       ├── faults.py       names of fault switches
 │   │       ├── posts.py        departments, posts, duties, vacancies and pay
 │   │       ├── database.py     SQLAlchemy connection and readiness check
 │   │       └── models.py       outbox and inbox tables
-│   │   ├── simulators/             payment_gateway (with fault switches), scan_hub (draws sheets), messaging (SMS and WhatsApp)
-│   │   └── tools/              scenario runner, exam day, load test, API document generator, server secrets check
+│   │   ├── simulators/             payment_gateway, scan_hub (draws sheets), messaging (SMS and WhatsApp), department
+│   │   └── tools/              scenario runner, demo data, exam day, load test, API document generator, server secrets check
 │   ├── migrations/             Alembic database changes
 │   │   ├── env.py              connects Alembic to a database
 │   │   ├── script.py.mako      template for new migrations
@@ -189,8 +195,8 @@ parikshahub/
 | registration | Applications and fees; waivers, objection payments and their refunds (planned) |
 | allocation | Centres, seats, allocation and admit cards |
 | exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
-| results | Publication and result lookup from its own copy |
-| notify | SMS, WhatsApp, department notifications (planned) |
+| results | Publication, result lookup from its own copy, department notices |
+| notify | SMS, WhatsApp and mail to candidates; alert mails to staff |
 
 ## Stack
 
@@ -209,7 +215,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk`, `ingest.sheet`, `exam.intake`, `scoring.batch`, `scoring.merit`, `results.intake`, `notify.intake`, `notify.results` and `notify.cards` (see `broker.py`).
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) `admitcard.bulk`, `ingest.sheet`, `exam.intake`, `scoring.batch`, `scoring.merit`, `results.intake`, `notify.intake`, `notify.results`, `notify.cards` and `notify.alerts` (see `broker.py`).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -235,6 +241,54 @@ curl http://127.0.0.1:8080/status
 Local defaults work without any configuration. To override them, copy `.env.example` to `.env` **before the first start**; database logins are created only when the volume is new. These defaults are for local use only.
 
 Stop with `docker compose down` (add `-v` to delete all local data).
+
+### Demo data
+
+The first start of an empty platform loads made-up data through the public interfaces: 30 centres, 21 paid applicants with seats and admit cards, and one applicant who has not paid. It is skipped if the platform already holds data, and switched off with `DEMO_DATA=false` (always off on a server).
+
+| Demo applicant (local) | Password | State |
+|---|---|---|
+| `demo@example.com` | `demo-password-1` | Paid, admit card released |
+| `demo2@example.com` | `demo-password-1` | Applied, fee not paid |
+
+Staff logins are listed under [Sign-in and demo logins](#sign-in-and-demo-logins). To take these candidates through to results, run [the exam day command](#exam-day).
+
+### Test clock and fault switches
+
+For reviewers and the scenario runner. All need the machine token (`x-staff-token`, locally `local_staff_only`) and exist only while `FAULTS_ENABLED` is true.
+
+| Request (through the gateway) | Effect |
+|---|---|
+| `GET`, `PUT`, `DELETE /test/clock` | Read, set (`{"now": "2027-02-01T10:00:00+05:30"}`) or reset the time every service uses |
+| `PUT /test/faults/payments/{applicant_id}` | Slow answers, missing or repeated callbacks, a disagreeing status query |
+| `POST /test/payments/orders/{order_id}/callback` | Send the gateway's callback again |
+| `PUT /test/faults/messaging` | Loss percentage and per-second limit of SMS and WhatsApp |
+| `GET /test/messaging/ledger` | What the vendors received, refused and got twice |
+| `PUT /test/faults/departments` | `{"down": ["D01"]}`: those department servers refuse notices |
+| `GET /test/departments/{code}/notices` | What a department's server holds |
+| `PUT /test/faults/workers/{admit-card or scoring}` | `{"key": "<run ID or key version>", "kills": 2}`: workers kill themselves mid-job |
+| `PUT /test/faults/exam` | `{"down": true}`: the exam service refuses every request |
+
+To set the clock:
+
+```bash
+curl -X PUT http://127.0.0.1:8080/test/clock -H "x-staff-token: local_staff_only" -H "content-type: application/json" -d '{"now":"2027-02-01T10:00:00+05:30"}'
+```
+
+```bash
+curl -X DELETE http://127.0.0.1:8080/test/clock -H "x-staff-token: local_staff_only"
+```
+
+A component can also be stopped for real, for example `docker compose stop scoring-worker` or `docker compose kill notify-worker`; queued work waits for it.
+
+## Departments
+
+When a revision becomes visible, each recruiting department whose list of selected candidates changed is sent a signed notice with the whole list and what was added, withdrawn or changed. A notice is sent until the department's server accepts it: after 5 s, then doubling up to hourly, with an `ALERT` line after eight refusals. Notices to one department arrive in revision order. How to verify one is in [docs/events.md](docs/events.md#notices-to-departments).
+
+| Request (through the gateway) | Who | Purpose |
+|---|---|---|
+| `GET /results/selections` | department (own), or name one | Current selections |
+| `GET /results/department-notices` | department (own), controller | Notices and whether they arrived |
 
 ### On a server
 
@@ -379,6 +433,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 
 - A manifest naming anyone who is not a paid candidate is refused as a whole, and the barcodes are listed. The check does not yet compare the seat or shift.
 - A missing or unreadable sheet blocks scoring until the controller leaves it out (`ABSENT`, `LOST` or `UNREADABLE`) with a note; it is recorded under the controller's sign-in. If it then arrives it is refused and raises an alert; the controller can put it back, and a new key is needed to include it.
+- A file that arrives intact but cannot be read is set aside and the scanning staff are mailed (`ALERT_EMAIL`); the sheets behind it are read as usual.
 - A damaged file is refused; a repeated file changes nothing.
 - After a broken connection the hub asks what is missing and sends only that.
 - A different image of a sheet already received is refused and raises an alert. Only a sheet that could not be read accepts a new scan.
@@ -437,6 +492,7 @@ The controller's screen lists applicants fifty at a time, with search and a fee 
 - Each goes once to the phone (WhatsApp first, SMS if no receipt) and once by mail. Locally both are simulated: the vendor in `messaging`, mail at http://127.0.0.1:8025.
 - A mail server gives no receipt, so a mail that may have gone is not sent again.
 - A message waits until the notify service has heard how to reach the candidate.
+- SMS is paced at 95 a second across all copies of the worker (`SMS_PER_SECOND`); a message the vendor refuses for its limit waits and goes again on the same channel.
 - The account page lists them (`GET /notify/messages/mine/{id}` with `x-applicant-token`).
 
 ## Scoring, publication and notices
@@ -478,6 +534,10 @@ docker compose run --rm --build scenario 1 --seed 42
 | 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
 | 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
 | 10 | Revised key changes 3 answers and drops 1, scoring workers killed | Passes locally |
+| 11 | Scoring worker crashes halfway through re-scoring | Passes locally at 20,000 sheets |
+| 12 | Results live at the announced minute; lookups with scoring down | Passes locally; peak rate not shown |
+| 13 | SMS vendor limited to 100 a second, 2% silently lost | Passes locally at 2,000 candidates |
+| 16 | A corrupt sheet blocks nothing and someone is told | Passes locally |
 
 ```bash
 docker compose run --rm --build scenario 2 --seed 42
@@ -503,7 +563,29 @@ docker compose run --rm --build scenario 7 --seed 42
 docker compose run --rm --build scenario 10 --seed 42
 ```
 
-Scenarios 7 and 10 expect all earlier sheets to have been read; a scenario 7 run that fails midway needs `docker compose down -v`. CI is set up to run all of them. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
+```bash
+docker compose run --rm scenario 12 --seed 42
+```
+
+Scenario 12 publishes results two hours ahead on the test clock, takes every department's server and the exam service down, moves to the announced minute and reads results.
+
+```bash
+docker compose run --rm scenario 13 --seed 42
+```
+
+Scenario 13 queues 2,000 result notices with WhatsApp delivering nothing, so all depend on SMS at 100 a second with 2% silently lost.
+
+```bash
+docker compose run --rm scenario 16 --seed 42
+```
+
+```bash
+docker compose run --rm scenario 11 --seed 42
+```
+
+Scenario 11 loads 20,000 already-read sheets straight into the exam database and kills scoring workers halfway through re-scoring them (`--applicants 300000` for the full size, not yet measured here). Run it last: the sheets stay until `docker compose down -v`, and every later scoring run includes them.
+
+Scenarios 7, 10, 11 and 12 expect all earlier sheets to have been read; a scenario 7 run that fails midway needs `docker compose down -v`. CI is set up to run all of them. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 
@@ -578,7 +660,7 @@ The web server sends `/api/results/results/…` straight to the results service,
 - The candidate sees what was read from their sheet, not the sheet image. Results published before this change have no answer table.
 - The gateway simulator keeps its orders in memory.
 - Callbacks have a signature but no expiry; repeats are harmless.
-- Alerts are log lines only. Nothing sends them to a person yet.
+- Apart from unreadable sheets, which are mailed, alerts are log lines only.
 - There is no tool yet to replay a dead-letter queue.
 - The broker's limit for messages that crash a consumer is configured but not tested.
 - Published outbox rows are never cleaned up (they are the event history).

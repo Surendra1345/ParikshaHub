@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up -d --build --wait --wait-timeout 180
+      - run: docker compose up -d --build --wait --wait-timeout 400
       - run: ./docker/check-isolation.sh
       - run: curl --fail --silent http://127.0.0.1:8080/status
       - run: curl --fail --silent http://127.0.0.1:5173/api/status
@@ -52,5 +52,10 @@ jobs:
       - run: docker compose run --rm scenario 4 --seed 42
       - run: docker compose run --rm scenario 7 --seed 42
       - run: docker compose run --rm scenario 10 --seed 42
+      - run: docker compose run --rm scenario 12 --seed 42
+      - run: docker compose run --rm scenario 13 --seed 42
+      - run: docker compose run --rm scenario 16 --seed 42
+      # Last: it leaves many sheets behind.
+      - run: docker compose run --rm scenario 11 --seed 42
       - if: failure()
         run: docker compose logs --tail 100

@@ -6,7 +6,7 @@ import os
 import random
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 import aio_pika
@@ -63,10 +63,10 @@ async def _load_read_sheets(database, rng: random.Random, count: int, token: str
             columns = "applicant_id, date_of_birth, post_preferences, token_hash, lookup_hash"
             async with cursor.copy(f"COPY exam_candidate ({columns}) FROM STDIN") as copy:
                 for applicant, barcode, _ in people:
-                    born = f"{rng.randrange(1985, 2006)}-{rng.randrange(1, 13):02d}-15"
+                    born = date(rng.randrange(1985, 2006), rng.randrange(1, 13), 15)
                     wanted = rng.sample(posts, 3)
                     found = lookup_hash(barcode, born)
-                    await copy.write_row((applicant, born, wanted, sha(token.encode()), found))
+                    await copy.write_row((applicant, born.isoformat(), wanted, sha(token.encode()), found))
             columns = (
                 "barcode, batch_id, applicant_id, shift, expected_sha256, stored_sha256, status, answers"
             )

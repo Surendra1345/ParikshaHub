@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.results.models import DepartmentNotice, Publication, ResultRow
@@ -105,7 +106,7 @@ async def _claim(sessions: Sessions, now: datetime) -> list[DepartmentNotice]:
         oldest = await session.scalars(
             select(DepartmentNotice)
             .where(DepartmentNotice.status == "PENDING")
-            .distinct(DepartmentNotice.department_code)
+            .ext(distinct_on(DepartmentNotice.department_code))
             .order_by(DepartmentNotice.department_code, DepartmentNotice.revision)
         )
         due = [notice for notice in oldest if notice.next_attempt_at <= now]
