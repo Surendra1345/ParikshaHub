@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.allocation import runs
+from app.services.allocation import cards, runs
 from app.services.allocation.allocate import Centre
 from app.services.allocation.demo import demo_centres
 from app.services.allocation.models import Run
@@ -69,5 +69,16 @@ def build_router(sessions: runs.Sessions, token: str) -> APIRouter:
         except runs.NotActivatable as error:
             raise HTTPException(409, str(error)) from error
         return {"status": "ACTIVE"}
+
+    @router.post("/cards/generate", status_code=202)
+    async def generate_cards():
+        try:
+            return await cards.generate(sessions)
+        except cards.NoActiveRun as error:
+            raise HTTPException(409, "activate an allocation run first") from error
+
+    @router.get("/cards/progress")
+    async def card_progress():
+        return await cards.progress(sessions)
 
     return router

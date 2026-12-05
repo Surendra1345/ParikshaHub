@@ -5,6 +5,7 @@ docker compose run --rm --build scenario 1 --seed 42
 
 import argparse
 import asyncio
+import hashlib
 import os
 import random
 import sys
@@ -17,12 +18,14 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.services.allocation.card_pdf import signature
 from app.services.allocation.demo import demo_candidates
 from app.services.allocation.runs import CHECKS
 from app.shared.broker import Publisher
 from app.shared.clock import SharedClock
 from app.shared.districts import DISTRICTS
 from app.shared.events import Event
+from app.shared.storage import S3Storage
 from app.shared.trace import use_trace_id
 
 
@@ -217,6 +220,8 @@ def fee_settled(person) -> Event:
             "district_preferences": list(person.preferences),
             "needs_wheelchair_access": person.wheelchair,
             "needs_scribe": person.scribe,
+            "name": f"Demo Candidate {person.id[:6]}",
+            "date_of_birth": "2000-01-15",
         },
     )
 
@@ -224,24 +229,132 @@ def fee_settled(person) -> Event:
 async def wait_for(read, done, what: str, limit: float = 900):
     deadline = time.monotonic() + limit
     while True:
-        value = await read()
-        if done(value):
-            return value
+        try:
+            value = await read()
+        except httpx.HTTPError as error:
+            print(f"  (could not read {what}: {type(error).__name__}; trying again)")
+        else:
+            if done(value):
+                return value
         if time.monotonic() > deadline:
             raise SystemExit(f"RESULT: FAILED (gave up waiting for {what})")
         await asyncio.sleep(1)
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2}
+async def scenario_4(args: argparse.Namespace, report: Report) -> None:
+    """A worker is killed halfway through generating admit cards. No gaps and no duplicates."""
+    rng = random.Random(args.seed)
+    database = create_async_engine(os.environ["ALLOCATION_DATABASE_URL"])
+    redis = Redis.from_url(os.environ["REDIS_URL"])
+    storage = S3Storage(os.environ["STORAGE_URL"], "admit-cards")
+    people = demo_candidates(args.seed, args.applicants if args.applicants_given else 1000)
+    ids = [UUID(p.id) for p in people]
+
+    async def rows(query: str, **values):
+        async with database.connect() as connection:
+            return (await connection.execute(text(query), values)).all()
+
+    async def scalar(query: str, **values):
+        return (await rows(query, **values))[0][0]
+
+    publisher = Publisher(os.environ["RABBITMQ_URL"])
+    for p in people:
+        await publisher.publish(fee_settled(p))
+    await publisher.close()
+    await wait_for(
+        lambda: scalar("SELECT count(*) FROM candidate WHERE applicant_id = ANY(:ids)", ids=ids),
+        lambda count: count == len(people),
+        "candidates to arrive",
+    )
+    total = await scalar("SELECT count(*) FROM candidate")
+    if total > 50_000:
+        raise SystemExit(
+            f"RESULT: NOT RUN ({total} candidates are stored; cards for all of them would take hours. "
+            "Reset with `docker compose down -v` first.)"
+        )
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/allocation",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=180,
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        await call("POST", "/centres/demo", json={"seed": args.seed, "count": 30})
+        run_id = (await call("POST", "/runs"))["run_id"]
+        await wait_for(
+            lambda: call("GET", f"/runs/{run_id}"), lambda r: r["status"] != "REQUESTED", "the run"
+        )
+        crashes = rng.randrange(2, 4)
+        print(f"fault: the next {crashes} workers to reach the middle of a batch are killed")
+        await redis.set(f"fault:admitcard:{run_id}", crashes, ex=3600)
+        await call("POST", f"/runs/{run_id}/activate")
+        await call("POST", "/cards/generate")
+        started = time.monotonic()
+        done = await wait_for(
+            lambda: call("GET", "/cards/progress"), lambda p: p["queued"] == 0, "all cards", 600
+        )
+        print(f"  {done['issued']} cards issued after {time.monotonic() - started:.1f}s")
+        repeat = await call("POST", "/cards/generate")
+        left = int(await redis.get(f"fault:admitcard:{run_id}"))
+        report.check("workers actually killed", crashes - max(left, 0), crashes)
+        report.check("asking again queues nothing", repeat["queued"], 0)
+        report.check(
+            "gaps: seated candidates without an issued card",
+            await scalar(
+                "SELECT count(*) FROM assignment a WHERE a.run_id = :run AND NOT EXISTS (SELECT 1 FROM "
+                "admit_card c WHERE c.run_id = a.run_id AND c.applicant_id = a.applicant_id "
+                "AND c.status = 'ISSUED')",
+                run=run_id,
+            ),
+            0,
+        )
+        report.check(
+            "duplicates: candidates with more than one live card",
+            await scalar(
+                "SELECT count(*) FROM (SELECT applicant_id FROM admit_card WHERE status <> 'REVOKED' "
+                "GROUP BY applicant_id HAVING count(*) > 1) x"
+            ),
+            0,
+        )
+        report.check("cards issued equals candidates", done["issued"], total)
+
+        sample = await rows(
+            "SELECT id, sha256 FROM admit_card WHERE run_id = :run ORDER BY id LIMIT 25", run=run_id
+        )
+        intact = 0
+        for card_id, digest in sample:
+            pdf = await storage.get(f"{card_id}.pdf")
+            intact += pdf is not None and hashlib.sha256(pdf).hexdigest() == digest
+        report.check("sampled files exist and match", intact, len(sample))
+        sig = signature(os.environ["CARD_SECRET"], str(sample[0][0]))
+        check = await call("GET", "/cards/verify", params={"card": str(sample[0][0]), "sig": sig})
+        report.check("QR check accepts a live card", check["valid"], True)
+        old = await rows("SELECT id FROM admit_card WHERE status = 'REVOKED' LIMIT 1")
+        if old:
+            sig = signature(os.environ["CARD_SECRET"], str(old[0][0]))
+            check = await call("GET", "/cards/verify", params={"card": str(old[0][0]), "sig": sig})
+            report.check("invariant 8: QR check refuses a replaced card", check["valid"], False)
+    await storage.close()
+    await database.dispose()
+
+
+SCENARIOS = {1: scenario_1, 2: scenario_2, 4: scenario_4}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ParikshaHub scenario runner")
     parser.add_argument("scenario", type=int, choices=sorted(SCENARIOS))
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--applicants", type=int, default=3000, help="scenario 2: sent as events")
+    parser.add_argument("--applicants", type=int, help="scenarios 2 and 4: sent as events")
     parser.add_argument("--bulk", type=int, help="scenario 2: load this many straight into the database")
     args = parser.parse_args()
+    args.applicants_given = args.applicants is not None
+    args.applicants = args.applicants or 3000
     report = Report()
     print(f"scenario {args.scenario}, seed {args.seed}: {SCENARIOS[args.scenario].__doc__}")
     asyncio.run(SCENARIOS[args.scenario](args, report))

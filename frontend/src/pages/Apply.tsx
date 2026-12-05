@@ -4,6 +4,7 @@ import {
   apply, feeState, loadApplication, payFee, summary,
   type Application, type Credentials, type NewApplication,
 } from "../applications";
+import { AdmitCard } from "../components/AdmitCard";
 import { postName, usePosts } from "../posts";
 import { ApplicationForm, Details } from "./ApplicationForm";
 
@@ -118,6 +119,7 @@ export function Apply() {
               </table>
             </div>
           )}
+          {feeState(application) === "paid" && <AdmitCard who={who} />}
           <h3>Your details</h3>
           <Details rows={summary(application, nameOfPost)} />
           <button className="secondary" onClick={startAgain}>Start another application</button>

@@ -7,12 +7,14 @@ const number = (value: number) => value.toLocaleString("en-IN");
 export function Allocation() {
   const [token, setToken] = useState(() => sessionStorage.getItem(STORAGE) ?? "");
   const [data, setData] = useState<Summary | null>(null);
+  const [cards, setCards] = useState({ queued: 0, issued: 0, revoked: 0 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!token) return;
     setData(await allocationRequest<Summary>(token, "/summary"));
+    setCards(await allocationRequest(token, "/cards/progress"));
     setError("");
   }, [token]);
 
@@ -72,6 +74,14 @@ export function Allocation() {
             </button>
             <button disabled={busy || data.centres === 0} onClick={() => act("/runs", {})}>Run allocation</button>
           </div>
+          <h2>Admit cards</h2>
+          <p>
+            <strong>{number(cards.issued)}</strong> issued · <strong>{number(cards.queued)}</strong> waiting ·{" "}
+            <strong>{number(cards.revoked)}</strong> replaced
+          </p>
+          <button disabled={busy || !data.runs.some((r) => r.status === "ACTIVE")} onClick={() => act("/cards/generate", {})}>
+            Release admit cards
+          </button>
           <h2>Recent runs</h2>
           <div className="table-scroll">
             <table>

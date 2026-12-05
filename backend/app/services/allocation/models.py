@@ -36,6 +36,10 @@ class CandidateRow(AllocationBase):
     district_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     needs_wheelchair_access: Mapped[bool]
     needs_scribe: Mapped[bool]
+    # Printed on the admit card, and what lets the candidate fetch it.
+    name: Mapped[str] = mapped_column(default="")
+    date_of_birth: Mapped[str] = mapped_column(default="")
+    token_hash: Mapped[str] = mapped_column(default="")
 
 
 class Run(AllocationBase):
@@ -78,3 +82,30 @@ class UnseatedRow(AllocationBase):
     run_id: Mapped[UUID] = mapped_column(ForeignKey("allocation_run.id"), primary_key=True)
     applicant_id: Mapped[UUID] = mapped_column(primary_key=True)
     reason: Mapped[str]
+
+
+class AdmitCard(AllocationBase):
+    __tablename__ = "admit_card"
+    __table_args__ = (
+        # No duplicates: one card per version, and only one that is not revoked.
+        UniqueConstraint("applicant_id", "version", name="admit_card_version"),
+        Index(
+            "admit_card_one_live",
+            "applicant_id",
+            unique=True,
+            postgresql_where=text("status <> 'REVOKED'"),
+        ),
+        Index("admit_card_batch", "run_id", "batch"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("allocation_run.id"))
+    applicant_id: Mapped[UUID]
+    version: Mapped[int]
+    batch: Mapped[int]
+    status: Mapped[str]  # QUEUED | ISSUED | REVOKED
+    centre_id: Mapped[str]
+    shift: Mapped[int]
+    seat_no: Mapped[int]
+    sha256: Mapped[str | None]
+    issued_at: Mapped[datetime | None]

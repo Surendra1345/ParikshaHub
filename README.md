@@ -4,7 +4,7 @@ A platform that takes a government recruitment exam from application to final se
 
 ## Status
 
-**Applications, fee payment and seat allocation work (scenarios 1 and 2). Admit cards and later stages are not built yet.** This section is updated with every change.
+**Applications, fee payment, seat allocation and admit cards work (scenarios 1, 2 and 4). Answer sheets and later stages are not built yet.** This section is updated with every change.
 
 | Item | State |
 |---|---|
@@ -23,7 +23,9 @@ A platform that takes a government recruitment exam from application to final se
 | Other simulators, demo data | Not started |
 | Seat allocation: centres, runs, checks, activation, controller screen | Done |
 | Scenario 2 (nine lakh candidates seated, rerun identical) | Done: automated tests and scenario runner |
-| Scenarios 4, 7, 10 | Not started |
+| Admit cards: PDF with QR code, batch workers, download, replacement, gate check | Done; no photograph yet |
+| Scenario 4 (workers killed during generation) | Done: automated test and scenario runner |
+| Scenarios 7, 10 | Not started |
 | Live URL and video | Not available yet |
 
 ## Project structure
@@ -45,12 +47,17 @@ parikshahub/
 │   │   │   │   ├── gateway_client.py  calls the payment gateway
 │   │   │   │   ├── worker.py       reconciles payments and sends refunds
 │   │   │   │   └── config.py       settings
-│   │   │   ├── allocation/         seats (admit cards later)
+│   │   │   ├── allocation/         seats and admit cards
 │   │   │   │   ├── main.py         the service app
 │   │   │   │   ├── api.py          centres, runs, activation (staff only)
 │   │   │   │   ├── allocate.py     the allocation rules, a pure function
 │   │   │   │   ├── runs.py         stores, runs, checks and activates
 │   │   │   │   ├── worker.py       takes in paid candidates and runs allocations
+│   │   │   │   ├── cards.py        queues and generates admit cards
+│   │   │   │   ├── card_pdf.py     draws a card and signs its QR code
+│   │   │   │   ├── card_api.py     candidate download and gate check
+│   │   │   │   ├── card_worker.py  admit card worker
+│   │   │   │   ├── config.py       settings
 │   │   │   │   ├── demo.py         seeded made-up centres and candidates
 │   │   │   │   └── models.py       centre, candidate, run and seat tables
 │   │   │   ├── exam/main.py           sheets and scoring
@@ -69,6 +76,7 @@ parikshahub/
 │   │       ├── logs.py         JSON logs including the trace ID
 │   │       ├── signing.py      signs and checks callbacks
 │   │       ├── staff.py        staff token check
+│   │       ├── storage.py      reads and writes files in the S3 store
 │   │       ├── districts.py    the 30 fictional districts
 │   │       ├── posts.py        departments, posts, duties, vacancies and pay
 │   │       ├── database.py     SQLAlchemy connection and readiness check
@@ -89,6 +97,7 @@ parikshahub/
 │   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
 │   │   ├── test_application_form.py  what an application must contain
 │   │   ├── test_allocation.py      scenario 2 and the seat rules on random inputs
+│   │   ├── test_admit_cards.py     scenario 4, card replacement, QR signatures
 │   │   ├── test_clock_and_trace.py test clock, trace ID, newer message shapes
 │   │   └── conftest.py             a throwaway database and connections per test
 │   ├── migrate.py              migrates every service database
@@ -107,8 +116,9 @@ parikshahub/
 │   │   ├── districts.ts        the district list shown in the form
 │   │   ├── posts.ts            loads posts and checks qualification
 │   │   ├── *.test.ts           unit tests
-│   │   ├── components/             Layout, ExamInfo, PostChoices
-│   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, RolePage, SystemStatus, NotFound
+│   │   ├── cards.ts            admit card calls
+│   │   ├── components/             Layout, ExamInfo, PostChoices, AdmitCard
+│   │   └── pages/              Home, Posts, Apply, ApplicationForm, Allocation, Verify, RolePage, SystemStatus, NotFound
 │   ├── index.html              the web page shell
 │   ├── package.json            libraries and commands
 │   ├── tsconfig.json           TypeScript settings
@@ -137,7 +147,7 @@ parikshahub/
 |---|---|
 | gateway | Entry point. Login, roles, routing and trace ID (planned) |
 | registration | Applications and fees; waivers, objection payments and their refunds (planned) |
-| allocation | Centres, seats and allocation; admit cards (planned) |
+| allocation | Centres, seats, allocation and admit cards |
 | exam | Sheet uploads, attendance, answer keys, scoring, merit (planned) |
 | results | Publication, result lookup, card status, QR checks (planned) |
 | notify | SMS, WhatsApp, department notifications (planned) |
@@ -159,7 +169,7 @@ failure:  retry after 5 s, 30 s, 5 min -> dead-letter queue + ALERT log line
 
 - Delivery is at least once; the inbox makes a repeat harmless.
 - An event with no subscriber is kept in `events.unrouted`.
-- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) and `allocation.run` (AllocationRequested).
+- Each consumer is listed in `SUBSCRIPTIONS` in `broker.py`. So far: `allocation.intake` (FeeSettled) `allocation.run` (AllocationRequested) and `admitcard.bulk` (AdmitCardBatchRequested).
 - Event order is not guaranteed; consumers must use `sequence`.
 
 ## Run it
@@ -255,6 +265,25 @@ Measured on an 8 GB Mac with about 3.8 GB given to Docker, 903,001 candidates an
 
 Scale the worker with `--scale allocation-worker=2`; separate runs then proceed side by side, one run is not split.
 
+## Admit cards
+
+After activating a run, press **Release admit cards** on the controller screen. A paid candidate then downloads the card from the application page. The card's QR code opens `/verify`, which checks it live.
+
+- Cards are queued in batches of 100. Each batch is one transaction taken by one worker (two run by default).
+- If a worker dies, its batch is delivered again and the files are written again under the same names. Finished batches are untouched.
+- The database allows one live card per candidate and one card per version.
+- Activating a different allocation withdraws every earlier card at once; new cards get the next version.
+- The QR code holds a signed card ID and nothing about the person.
+- Files are kept in the S3 store; the service checks each file's hash before sending it.
+
+Scale the workers:
+
+```bash
+docker compose up -d --scale admit-card-worker=4
+```
+
+Measured speed on the 8 GB Mac: about 16 to 23 cards a second with two workers, including two injected crashes. Nine lakh cards at that rate would take over 15 hours, so a full release needs more workers on a larger machine or faster drawing. This is not yet tested.
+
 ## Scenarios
 
 With the stack running:
@@ -267,6 +296,7 @@ docker compose run --rm --build scenario 1 --seed 42
 |---|---|---|
 | 1 | Gateway times out, then sends the success callback twice, one an hour late | Passes locally |
 | 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
+| 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
 
 ```bash
 docker compose run --rm --build scenario 2 --seed 42
@@ -278,7 +308,13 @@ Scenario 2 sends 3,000 candidates as events, shuffled and partly repeated. The f
 docker compose run --rm scenario 2 --seed 9 --bulk 900000
 ```
 
-Both scenarios also run in CI. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
+```bash
+docker compose run --rm --build scenario 4 --seed 42
+```
+
+Scenario 4 really kills the worker process halfway through a batch, using a fault switch that must be off on a public server (`FAULTS_ENABLED=false`). It makes cards for every stored candidate, so it refuses to run if more than 50,000 are stored.
+
+CI is set up to run all three. The scenario 1 runner moves the shared test clock forward and resets it afterwards, so do not run it beside other time-dependent work.
 
 ### Frontend development
 
@@ -326,7 +362,9 @@ ruff check . && pytest
 
 - Candidates whose fee settles after a run need a new run, which moves others too. Adding only the newcomers, and centre cancellation, are not built.
 - Staff screens use one shared token until role sign-in is built.
-- Candidates cannot see their seat yet; that comes with admit cards.
+- Admit cards have an empty photograph box; photo upload is not built. Exam dates are not printed.
+- Candidates recorded before this change have no name on their card and cannot download it.
+- There is no separate urgent queue for single replacement cards yet.
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
 - Mobile numbers and email addresses are checked for format only, not verified.
