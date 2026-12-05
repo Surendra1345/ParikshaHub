@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { Allocation } from "./pages/Allocation";
 import { Apply } from "./pages/Apply";
 import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
@@ -13,6 +14,7 @@ export function App() {
         <Route index element={<Home />} />
         <Route path="roles/:roleId" element={<RolePage />} />
         <Route path="apply" element={<Apply />} />
+        <Route path="allocation" element={<Allocation />} />
         <Route path="status" element={<SystemStatus />} />
         <Route path="*" element={<NotFound />} />
       </Route>

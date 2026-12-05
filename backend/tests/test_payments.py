@@ -10,9 +10,9 @@ from sqlalchemy import func, select
 
 from app.services.registration import payments
 from app.services.registration.api import build_router
-from app.services.registration.districts import DISTRICTS
 from app.services.registration.gateway_client import GatewayUnavailable
 from app.services.registration.models import Applicant, Payment, PaymentSignal, Refund
+from app.shared.districts import DISTRICTS
 from app.shared.models import OutboxEvent
 from app.shared.signing import HEADER, sign
 
