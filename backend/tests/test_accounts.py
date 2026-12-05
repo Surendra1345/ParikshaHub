@@ -11,6 +11,7 @@ from app.services.registration.accounts import (
 from app.services.registration.api import build_router
 from app.shared.districts import DISTRICTS
 from app.simulators.payment_gateway.main import create_simulator
+from app.tools import preflight
 from tests.test_payments import FakeClock
 
 APPLICATION = {
@@ -43,13 +44,21 @@ async def test_register_sign_in_lockout_and_reset(sessions):
     clock = FakeClock()
     application = {**APPLICATION, "home_district": DISTRICTS[0], "district_preferences": list(DISTRICTS[:3])}
     app = FastAPI()
-    app.include_router(build_router(sessions, clock, None, "callback-secret"))
+    app.include_router(build_router(sessions, clock, None, "callback-secret", "staff-token"))
     app.include_router(build_account_router(sessions, clock, "key-secret", show_codes=True))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
 
         async def code() -> str:
             clock.advance(minutes=1)
             return (await api.post("/otp", json={"mobile": application["mobile"]})).json()["demo_code"]
+
+        # The older endpoint that skips the code and password is for operators only.
+        assert (await api.post("/applications", json=application)).status_code == 401
+        for token in ("", "guess"):
+            refused = await api.post("/applications", json=application, headers={"x-staff-token": token})
+            assert refused.status_code == 401
+        machine = {"x-staff-token": "staff-token"}
+        assert (await api.post("/applications", json=application, headers=machine)).status_code == 201
 
         right = await code()
         assert (await api.post("/otp", json={"mobile": application["mobile"]})).status_code == 429
@@ -86,6 +95,27 @@ async def test_register_sign_in_lockout_and_reset(sessions):
         assert (await api.post("/password-reset", json=reset)).status_code == 200
         assert (await login(PASSWORD)).status_code == 401
         assert (await login("a-new-password")).status_code == 200
+
+
+async def test_a_server_shows_no_code_and_refuses_a_reset():
+    app = FastAPI()
+    app.include_router(build_account_router(None, None, "key-secret", show_codes=False, allow_reset=False))
+    body = {
+        "registration_no": "PH26-00000000",
+        "mobile": "9000000001",
+        "date_of_birth": "2000-01-15",
+        "password": "a-new-password",
+        "otp": "123456",
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+        assert (await api.post("/password-reset", json=body)).status_code == 403
+
+
+def test_the_server_refuses_to_start_with_published_or_weak_secrets():
+    good = dict.fromkeys(preflight.SECRETS, "Zq3-long-random-value")
+    assert preflight.problems(good) == []
+    for bad in ("", "short", "change_me_session", "local_session_only", "has spaces in the value"):
+        assert len(preflight.problems({**good, "SESSION_SECRET": bad})) == 1
 
 
 async def test_checkout_waits_for_the_payer_and_cannot_be_changed_afterwards():

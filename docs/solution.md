@@ -25,7 +25,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | 7 | Corrections are numbered revisions with a reason | One revision per key version | Done |
 | 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state | Done for cards; selections are read from the latest visible revision |
 | 9 | Notified at least once, never twice on a channel | Primary key per candidate, revision and channel; marked before sending; fallback; helpdesk list | Done, with the limit in section 3 |
-| 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions | Done at a basic level |
+| 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions; result page by registration number and date of birth | Done at a basic level |
 
 ## 3. Conflicts, ambiguities and decisions
 
@@ -39,7 +39,8 @@ A recruitment examination platform for a fictional state board: application, fee
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
-| No SMS service for one-time codes | The code is shown on screen in the demonstration | It proves nothing about the number |
+| No SMS service for one-time codes | The code is shown on screen in the demonstration; on a server this is off unless chosen, and password reset stays off | It proves nothing about the number |
+| Result day against signing in | A result page takes registration number and date of birth and asks only the results service, rate limited per address | Weaker than a password |
 | Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
 | Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |
 

@@ -6,7 +6,7 @@ from datetime import date, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import func, select
 
@@ -18,6 +18,7 @@ from app.shared.districts import DISTRICTS
 from app.shared.models import OutboxEvent
 from app.shared.posts import BY_CODE, MAX_CHOICES, POSTS, qualifies
 from app.shared.signing import HEADER, verify
+from app.shared.staff import require_staff
 
 TOKEN_HEADER = "x-applicant-token"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -90,9 +91,10 @@ def hash_token(token: str) -> str:
 
 
 def build_router(
-    sessions: payments.Sessions, clock: Clock, gateway: PaymentGateway, secret: str
+    sessions: payments.Sessions, clock: Clock, gateway: PaymentGateway, secret: str, staff: str = ""
 ) -> APIRouter:
     router = APIRouter()
+    machine_only = Depends(require_staff(staff))  # no role listed: no signed-in person either
 
     async def owner(applicant_id: UUID, token: str | None) -> Applicant:
         async with sessions() as session:
@@ -111,8 +113,9 @@ def build_router(
         """Public: what can be applied for."""
         return [asdict(post) for post in POSTS]
 
-    @router.post("/applications", status_code=201)
+    @router.post("/applications", status_code=201, dependencies=[machine_only])
     async def apply(body: NewApplication):
+        """For the scenario runner and operators. Candidates register through /accounts."""
         now = await clock.now()
         check_age(body, now)
         token = secrets.token_urlsafe(24)

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
@@ -10,10 +10,12 @@ from app.services.notify.models import Notification
 from app.services.results import publication
 from app.shared.consumer import handle_once
 from app.shared.events import Event
+from app.shared.lookup import lookup_hash
 from app.shared.models import OutboxEvent
 from app.shared.posts import POSTS
 from tests.test_payments import FakeClock
 
+BORN = date(2000, 1, 15)
 NOW = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
 APPLICANTS = [uuid4() for _ in range(5)]
 TOKEN = "token"
@@ -35,6 +37,7 @@ def prepared(revision, ids, release_at, total):
                 {
                     "applicant_id": str(i),
                     "token_hash": sha256(TOKEN.encode()).hexdigest(),
+                    "lookup_hash": lookup_hash(f"PH26-{i.hex[:8]}", BORN),
                     "result": {"normalised": f"{revision}.00", "rank": 1},
                 }
                 for i in ids
@@ -70,6 +73,25 @@ async def test_nothing_is_visible_before_the_minute_or_before_every_row_arrived(
     assert answer["revision"] == 2 and [r["revision"] for r in answer["earlier_revisions"]] == [1]
     async with sessions() as session:
         assert len((await session.scalars(select(OutboxEvent))).all()) == 1
+
+
+@pytest.mark.integration
+async def test_a_result_is_found_by_registration_number_and_birth_date_only_after_release(sessions):
+    clock = FakeClock()
+    await handle_once(
+        sessions, "r", prepared(1, APPLICANTS[:2], clock.time + timedelta(hours=1), 2), publication.store_rows
+    )
+    number = f"PH26-{APPLICANTS[0].hex[:8]}"
+
+    async def found(registration_no=number, born=BORN):
+        return await publication.find(sessions, clock, lookup_hash(registration_no, born))
+
+    assert await found() is None  # not released: the same answer as for a stranger
+    clock.advance(hours=2)
+    assert (await found())["revision"] == 1
+    assert await found(f" {number.lower()} ") is not None
+    assert await found(born=date(2000, 1, 16)) is None
+    assert await found("PH26-00000000") is None
 
 
 class LossyVendor:

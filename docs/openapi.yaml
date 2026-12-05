@@ -87,16 +87,35 @@
     "/registration/applications": {
       "post": {
         "summary": "Apply",
+        "description": "For the scenario runner and operators. Candidates register through /accounts.",
         "operationId": "registration_apply_applications_post",
+        "parameters": [
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NewApplication"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1505,6 +1524,46 @@
         ]
       }
     },
+    "/results/results/lookup": {
+      "post": {
+        "summary": "By Registration",
+        "description": "For result day: needs neither a sign-in nor the registration service.",
+        "operationId": "results_by_registration_results_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Find"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "results"
+        ]
+      }
+    },
     "/results/results/{applicant_id}": {
       "get": {
         "summary": "Result",
@@ -2215,6 +2274,26 @@
           "reviewer"
         ],
         "title": "Review"
+      },
+      "Find": {
+        "properties": {
+          "registration_no": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Registration No"
+          },
+          "date_of_birth": {
+            "type": "string",
+            "format": "date",
+            "title": "Date Of Birth"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registration_no",
+          "date_of_birth"
+        ],
+        "title": "Find"
       }
     }
   }

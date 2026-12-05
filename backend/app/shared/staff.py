@@ -40,7 +40,7 @@ def require_staff(token: str, *roles: str) -> Callable:
     def check(x_staff_token: str | None = Header(None)) -> dict:
         if x_staff_token is None:
             raise HTTPException(401, "sign in required")
-        if hmac.compare_digest(x_staff_token.encode(), token.encode()):
+        if token and hmac.compare_digest(x_staff_token.encode(), token.encode()):
             return {"role": "machine", "scope": None}
         claims = read_session(os.environ.get("SESSION_SECRET", ""), x_staff_token)
         if claims is None:

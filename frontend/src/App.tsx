@@ -6,6 +6,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
 import { Pay } from "./pages/Pay";
 import { Receipt } from "./pages/Receipt";
+import { Results } from "./pages/Results";
 import { Home } from "./pages/Home";
 import { NotFound } from "./pages/NotFound";
 import { Posts } from "./pages/Posts";
@@ -27,6 +28,7 @@ export function App() {
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="pay/:orderId" element={<Pay />} />
         <Route path="receipt" element={<Receipt />} />
+        <Route path="result" element={<Results />} />
         <Route path="posts" element={<Posts />} />
         <Route path="verify" element={<Verify />} />
         <Route path="status" element={<SystemStatus />} />

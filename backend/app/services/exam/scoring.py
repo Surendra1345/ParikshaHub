@@ -36,6 +36,7 @@ async def record_candidate(session: AsyncSession, event: Event) -> None:
             date_of_birth=data.get("date_of_birth", ""),
             post_preferences=data.get("post_preferences", []),
             token_hash=data.get("token_hash", ""),
+            lookup_hash=data.get("lookup_hash") or None,
         )
         .on_conflict_do_nothing()
     )
@@ -220,7 +221,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
         old_key = (await session.get_one(AnswerKey, previous.key_version)).answers if previous else None
         rows = (
             await session.execute(
-                select(Merit, Sheet, Score, ExamCandidate.token_hash)
+                select(Merit, Sheet, Score, ExamCandidate.token_hash, ExamCandidate.lookup_hash)
                 .join(Sheet, Sheet.barcode == Merit.barcode)
                 .join(Score, (Score.barcode == Merit.barcode) & (Score.key_version == revision.key_version))
                 .outerjoin(ExamCandidate, ExamCandidate.applicant_id == Merit.applicant_id)
@@ -232,6 +233,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
             {
                 "applicant_id": str(m.applicant_id),
                 "token_hash": token_hash or "",
+                "lookup_hash": lookup,
                 "result": {
                     "rank": m.rank,
                     "normalised": str(m.normalised),
@@ -249,7 +251,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                     "changes": _changes(sheet.answers, old_key, key.answers) if old_key else [],
                 },
             }
-            for m, sheet, score, token_hash in rows
+            for m, sheet, score, token_hash, lookup in rows
         ]
         header = {
             "revision": number,

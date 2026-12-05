@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.services.registration.gateway_client import GatewayUnavailable, PaymentGateway
 from app.services.registration.models import OPEN, Applicant, Payment, PaymentSignal, Refund
 from app.shared.clock import Clock
+from app.shared.lookup import lookup_hash
 from app.shared.outbox import add_event
 
 log = logging.getLogger("parikshahub.payments")
@@ -123,6 +124,9 @@ async def apply_signal(
                         "name": applicant.name,
                         "date_of_birth": applicant.date_of_birth.isoformat(),
                         "token_hash": applicant.token_hash,
+                        "lookup_hash": lookup_hash(applicant.registration_no, applicant.date_of_birth)
+                        if applicant.registration_no
+                        else "",
                         "mobile": applicant.mobile,
                         "district_preferences": applicant.district_preferences,
                         "post_preferences": applicant.post_preferences,

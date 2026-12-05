@@ -1,0 +1,68 @@
+# Extra settings for a server. Use both files:
+#   docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build --wait
+# Nothing starts until every secret in .env has been replaced.
+services:
+  preflight:
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    command: ["python", "-m", "app.tools.preflight"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:?set SERVICE_DB_PASSWORD in .env}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:?set PAYMENT_GATEWAY_SECRET in .env}
+      STAFF_TOKEN: ${STAFF_TOKEN:?set STAFF_TOKEN in .env}
+      CARD_SECRET: ${CARD_SECRET:?set CARD_SECRET in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      CANDIDATE_KEY_SECRET: ${CANDIDATE_KEY_SECRET:?set CANDIDATE_KEY_SECRET in .env}
+      PASSWORD_CONTROLLER: ${PASSWORD_CONTROLLER:?set PASSWORD_CONTROLLER in .env}
+      PASSWORD_FINANCE: ${PASSWORD_FINANCE:?set PASSWORD_FINANCE in .env}
+      PASSWORD_SCANNING: ${PASSWORD_SCANNING:?set PASSWORD_SCANNING in .env}
+      PASSWORD_EXPERT: ${PASSWORD_EXPERT:?set PASSWORD_EXPERT in .env}
+      PASSWORD_DEPARTMENT: ${PASSWORD_DEPARTMENT:?set PASSWORD_DEPARTMENT in .env}
+
+  postgres:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  rabbitmq:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  migrate:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  gateway:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  payment-gateway:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  messaging:
+    depends_on:
+      preflight: { condition: service_completed_successfully }
+
+  registration:
+    environment:
+      # With no real SMS, nobody can register unless the code is shown. Turn on only for a demonstration.
+      DEMO_OTP_ON_SCREEN: ${DEMO_OTP_ON_SCREEN:-false}
+      # A reset rests on the code alone, so it stays off until a real SMS service sends it.
+      PASSWORD_RESET_ENABLED: ${PASSWORD_RESET_ENABLED:-false}
+
+  admit-card-worker:
+    environment:
+      FAULTS_ENABLED: "false"
+
+  scoring-worker:
+    environment:
+      FAULTS_ENABLED: "false"
+
+  web:
+    # This computer only, until a TLS proxy is in front. WEB_ADDRESS=0.0.0.0:80 opens it without TLS.
+    ports: !override ["${WEB_ADDRESS:-127.0.0.1:5173}:80"]

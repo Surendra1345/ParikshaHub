@@ -18,11 +18,16 @@ app.include_router(
         clock,
         HttpPaymentGateway(settings.payment_gateway_url),
         settings.payment_gateway_secret,
+        staff_token(),
     )
 )
 app.include_router(build_finance_router(app.state.sessions, staff_token()))
 app.include_router(
     build_account_router(
-        app.state.sessions, clock, settings.candidate_key_secret, settings.demo_otp_on_screen
+        app.state.sessions,
+        clock,
+        settings.candidate_key_secret,
+        settings.demo_otp_on_screen,
+        settings.password_reset_enabled,
     )
 )
