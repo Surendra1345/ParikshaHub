@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.allocation.card_pdf import Card, check_address, render
-from app.services.allocation.models import AdmitCard, CandidateRow, CentreRow, Run
+from app.services.allocation.models import AdmitCard, Assignment, CandidateRow, CentreRow, Run
 from app.services.allocation.runs import LIVE, Sessions
 from app.shared.events import Event
 from app.shared.outbox import add_event
@@ -128,6 +128,19 @@ def make_batch_handler(
             )
 
     return handle
+
+
+async def stage(sessions: Sessions, applicant_id: UUID, card: AdmitCard | None) -> str:
+    """Why a candidate has no card yet, so the portal can say it."""
+    if card is not None:
+        return "BEING_PREPARED"
+    async with sessions() as session:
+        seated = await session.scalar(
+            select(Assignment.applicant_id)
+            .join(Run, Run.id == Assignment.run_id)
+            .where(Run.status == "ACTIVE", Assignment.applicant_id == applicant_id)
+        )
+    return "AWAITING_RELEASE" if seated else "AWAITING_ALLOCATION"
 
 
 async def progress(sessions: Sessions) -> dict:

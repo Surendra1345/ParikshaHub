@@ -34,6 +34,11 @@ class Applicant(RegistrationBase):
     post_preferences: Mapped[list[str]] = mapped_column(ARRAY(String))
     applied_at: Mapped[datetime]
     status: Mapped[str]  # PENDING_FEE | CONFIRMED
+    # Set for people who registered through the portal and can sign in again.
+    registration_no: Mapped[str | None] = mapped_column(unique=True)
+    password_hash: Mapped[str | None]
+    failed_logins: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_until: Mapped[datetime | None]
 
 
 class Payment(RegistrationBase):
@@ -82,3 +87,15 @@ class Refund(RegistrationBase):
     amount_paise: Mapped[int]
     status: Mapped[str]  # PENDING | REFUNDED
     next_attempt_at: Mapped[datetime]
+
+
+class OtpCode(RegistrationBase):
+    """The latest one-time code sent to a mobile number. Only its hash is kept."""
+
+    __tablename__ = "otp_code"
+
+    mobile: Mapped[str] = mapped_column(primary_key=True)
+    code_hash: Mapped[str]
+    sent_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    attempts: Mapped[int]

@@ -2,6 +2,7 @@ import type { Credentials } from "./applications";
 
 export interface MyCard {
   status: "ISSUED" | "NOT_ISSUED";
+  stage?: string;
   version?: number;
   district?: string;
   centre_id?: string;
@@ -23,7 +24,7 @@ const owner = (who: Credentials) => ({ "x-applicant-token": who.token });
 export async function loadCard(who: Credentials): Promise<MyCard> {
   const response = await fetch(`/api/allocation/cards/mine/${who.applicant_id}`, { headers: owner(who) });
   if (response.status === 404) return { status: "NOT_ISSUED" };
-  if (!response.ok) throw new Error("The admit card service is not available.");
+  if (!response.ok) throw new Error("The admit card service is busy. It will be tried again by itself.");
   return (await response.json()) as MyCard;
 }
 

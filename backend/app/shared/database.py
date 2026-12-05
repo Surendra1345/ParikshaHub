@@ -9,7 +9,8 @@ class Database:
             pool_size=pool_size,
             max_overflow=max_overflow,
             pool_pre_ping=True,
-            connect_args={"connect_timeout": 2},
+            # Generous: on a busy machine a new connection can take seconds. /ready has its own limit.
+            connect_args={"connect_timeout": 10},
         )
 
     async def check(self) -> None:

@@ -28,7 +28,6 @@ export function MyResult({ who, nameOfPost }: { who: Credentials; nameOfPost: (c
 
   return (
     <>
-      <h3>Result</h3>
       {!data?.published && <p><span className="badge pending">Not published</span></p>}
       {data?.published && (
         <>

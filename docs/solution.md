@@ -39,6 +39,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
+| No SMS service for one-time codes | The code is shown on screen in the demonstration | It proves nothing about the number |
 | Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
 | Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |
 
@@ -94,6 +95,7 @@ One PostgreSQL server holds five databases, each with its own login. Redis holds
 | 7 | Results keeps its own copy | Querying the exam database | Fast, isolated lookups; copying takes time before release |
 | 8 | Signed role sessions checked by every service | Gateway-only checks | A request that reaches a service is still checked; secrets are shared |
 | 9 | A mark before calling a notification vendor | Retrying the send | Never twice on a channel; an unknown send is not repeated |
+| 10 | Candidate access key derived from a server secret | A new key at each sign-in, copied to every service | Signing in needs no cross-service change; the key cannot be rotated |
 
 ## 6. Scenarios
 
@@ -119,6 +121,9 @@ Each has an automated test and a seeded run against the live system.
 | Scenario 10 rerun | The runner reused candidate IDs | New IDs each run |
 | Load test | A department's selection list scanned every result row and starved lookups | Indexed post column |
 | Load test | Overflow database connections timed out under load | Fixed pool; requests queue for a connection |
+| Candidate journey run | The payment worker required the new sign-in secret and kept restarting | Only the web service asks for it |
+| Releasing cards on 9 lakh test records | Activation outlasted the web server's wait; applicants without a seat were told nothing | Longer wait; the dashboard says what the card is waiting for |
+| Scenario 10 on a busy machine | An upload failed because a new database connection was given only 2 s | 10 s allowed |
 | Fresh volume | RabbitMQ sometimes failed its first start | Restart policy |
 
 ## 8. Not built

@@ -227,7 +227,7 @@ Stop with `docker compose down` (add `-v` to delete all local data).
 
 ## Application and fee
 
-See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply and pay at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, submits it and pays.
+See what can be applied for at http://127.0.0.1:5173/posts. Selecting a post opens the application with it as the first preference. Apply at http://127.0.0.1:5173/apply. The candidate fills in the form, reviews it, verifies the mobile number, sets a password and pays from the dashboard.
 
 The catalogue has 40 departments, 120 posts and 3,200 vacancies, each with duties, minimum qualification and pay. All of it is made up (`GET /registration/posts`). An applicant chooses one to five posts in order of preference and only those the qualification allows; the server checks this too.
 
@@ -264,6 +264,24 @@ Scale the worker:
 ```bash
 docker compose up -d --scale payment-worker=2
 ```
+
+## Candidate accounts, payment page and dashboard
+
+1. Choose a post, fill in the application, then verify the mobile number with a one-time code and set a password. The portal issues a registration number (`PH26-…`).
+2. Sign in later at `/login` from any device. Five wrong passwords lock the account for 15 minutes. A forgotten password is reset with the registration number, mobile, date of birth and a new code.
+3. `/dashboard` shows the application, fee, admit card and result, and says what each is waiting for.
+4. **Pay ₹500** opens a simulated gateway page (`/pay/…`): choose a method, then approve, decline or leave it pending. No card or bank details are asked for. A paid fee has a printable receipt.
+
+| Request | Purpose |
+|---|---|
+| `POST /registration/otp` | Send a one-time code (valid 5 minutes, five guesses, one every 30 s) |
+| `POST /registration/accounts` | Register with the application, password and code |
+| `POST /registration/login`, `POST /registration/password-reset` | Sign in again; set a new password |
+| `GET`, `POST /gateway-checkout/{order}` | The simulator's payer page (web server only) |
+
+**There is no real SMS: the code is shown on the screen**, so in this demonstration it does not prove who owns a number. `DEMO_OTP_ON_SCREEN=false` hides it. Passwords are stored as salted scrypt hashes. The candidate's access key is derived from `CANDIDATE_KEY_SECRET` and the applicant ID; changing that secret locks every account out of its records, and a password reset does not change the key. `POST /registration/applications` still creates an application without an account, for the scenario runner.
+
+An admit card appears only after the controller runs seat allocation, activates it and releases cards. A candidate who pays after a run waits for the next one.
 
 ## Seat allocation
 
@@ -333,7 +351,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 
 ## Sign-in and demo logins
 
-Staff sign in at `/staff`. The gateway returns a signed session (8 hours) naming the role; every service checks it. Candidates use the access key given when they apply.
+Staff sign in at `/staff`. The gateway returns a signed session (8 hours) naming the role; every service checks it. Candidates sign in with their registration number (below).
 
 | Username | Local password | Can |
 |---|---|---|
@@ -471,8 +489,9 @@ The web server sends `/api/results/results/…` straight to the results service,
 - `FeeSettled` events published before the allocation queue existed stay in `events.unrouted`.
 - No photo or document upload yet, and no upper age limit. Reservation categories are out of scope.
 - Mobile numbers and email addresses are checked for format only, not verified.
-- Candidates have no accounts. An application is protected only by its private token, which the web app keeps for the browser tab.
-- One person can submit two applications; duplicates are not detected.
+- The one-time code is shown on screen; there is no captcha or email verification, and the code request is limited per mobile number only.
+- A candidate's access key never changes, so a stolen one stays valid.
+- Duplicate registrations are refused only for the same name, mobile and date of birth.
 - Fee waivers, objection payments and a finance screen are not built.
 - The gateway simulator keeps its orders in memory.
 - Callbacks have a signature but no expiry; repeats are harmless.

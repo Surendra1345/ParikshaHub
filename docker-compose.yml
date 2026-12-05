@@ -98,6 +98,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       PAYMENT_GATEWAY_URL: http://payment-gateway:3000
       PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+      CANDIDATE_KEY_SECRET: ${CANDIDATE_KEY_SECRET:-local_candidate_only}
       STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
       SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
     depends_on:
@@ -303,6 +304,7 @@ services:
     environment:
       PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
       CALLBACK_URL: http://gateway:3000/registration/payments/callback
+      CHECKOUT_PAGE: "true"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
       interval: 5s

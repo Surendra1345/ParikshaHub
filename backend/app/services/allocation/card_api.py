@@ -31,7 +31,7 @@ def build_card_router(sessions: Sessions, storage: Storage, secret: str) -> APIR
     async def view(applicant_id: UUID, x_applicant_token: str | None = Header(None)):
         card, district = await mine(applicant_id, x_applicant_token)
         if card is None or card.status != "ISSUED":
-            return {"status": "NOT_ISSUED"}
+            return {"status": "NOT_ISSUED", "stage": await cards.stage(sessions, applicant_id, card)}
         return {
             "status": "ISSUED",
             "card_id": card.id,

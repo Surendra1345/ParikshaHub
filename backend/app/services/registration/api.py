@@ -71,6 +71,11 @@ def age_on(born: date, day: date) -> int:
     return day.year - born.year - ((day.month, day.day) < (born.month, born.day))
 
 
+def check_age(body: NewApplication, now) -> None:
+    if age_on(body.date_of_birth, now.astimezone(IST).date()) < MINIMUM_AGE:
+        raise HTTPException(422, f"applicants must be at least {MINIMUM_AGE} years old")
+
+
 class Callback(BaseModel):
     order_id: str
     status: Literal["SUCCESS", "FAILED"]
@@ -80,7 +85,7 @@ class Callback(BaseModel):
 DETAILS = tuple(f for f in NewApplication.model_fields if f != "declaration")
 
 
-def _hash(token: str) -> str:
+def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -93,7 +98,11 @@ def build_router(
         async with sessions() as session:
             applicant = await session.get(Applicant, applicant_id)
         # The same answer for "no such applicant" and "not yours" (invariant 10).
-        if applicant is None or token is None or not hmac.compare_digest(applicant.token_hash, _hash(token)):
+        if (
+            applicant is None
+            or token is None
+            or not hmac.compare_digest(applicant.token_hash, hash_token(token))
+        ):
             raise HTTPException(404, "application not found")
         return applicant
 
@@ -105,12 +114,11 @@ def build_router(
     @router.post("/applications", status_code=201)
     async def apply(body: NewApplication):
         now = await clock.now()
-        if age_on(body.date_of_birth, now.astimezone(IST).date()) < MINIMUM_AGE:
-            raise HTTPException(422, f"applicants must be at least {MINIMUM_AGE} years old")
+        check_age(body, now)
         token = secrets.token_urlsafe(24)
         async with sessions.begin() as session:
             applicant = Applicant(
-                token_hash=_hash(token),
+                token_hash=hash_token(token),
                 applied_at=now,
                 status="PENDING_FEE",
                 **body.model_dump(exclude={"declaration"}),
@@ -146,10 +154,24 @@ def build_router(
         return {
             "applicant_id": applicant.id,
             "status": applicant.status,
+            "registration_no": applicant.registration_no,
             "applied_at": applicant.applied_at,
             **{field: getattr(applicant, field) for field in DETAILS},
             "payments": [
-                {"order_id": p.order_id, "status": p.status, "amount_paise": p.amount_paise} for p in orders
+                {
+                    "order_id": p.order_id,
+                    "status": p.status,
+                    "amount_paise": p.amount_paise,
+                    "paid_at": min(
+                        (
+                            s.received_at
+                            for s in signals
+                            if s.order_id == p.order_id and s.status == "SUCCESS"
+                        ),
+                        default=None,
+                    ),
+                }
+                for p in orders
             ],
             "signals": [{"order_id": s.order_id, "source": s.source, "status": s.status} for s in signals],
             "refunds": [{"order_id": r.order_id, "status": r.status} for r in refunds],
