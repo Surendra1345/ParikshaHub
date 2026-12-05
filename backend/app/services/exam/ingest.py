@@ -24,6 +24,10 @@ Sessions = async_sessionmaker[AsyncSession]
 ANSWER_PATTERN = f"^[{OPTIONS}{re.escape(BLANK + MANY)}]{{{QUESTIONS}}}$"
 
 
+class Unavailable(Exception):
+    pass
+
+
 class NotFound(Exception):
     pass
 
@@ -146,6 +150,18 @@ async def receive(sessions: Sessions, storage: Storage, barcode: str, declared: 
     if outcome == "conflict":
         raise Conflict("this sheet was withdrawn, or differs from what was declared or already received")
     return outcome
+
+
+async def image(sessions: Sessions, storage: Storage, barcode: str) -> bytes:
+    """The stored file of a sheet, only if it is still what was received."""
+    async with sessions() as session:
+        sheet = await session.get(Sheet, barcode)
+    if sheet is None or sheet.stored_sha256 is None:
+        raise NotFound
+    content = await storage.get(storage_key(barcode, sheet.stored_sha256))
+    if content is None or hashlib.sha256(content).hexdigest() != sheet.stored_sha256:
+        raise Unavailable
+    return content
 
 
 def make_reader(storage: Storage):

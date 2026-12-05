@@ -37,6 +37,8 @@ Services share no database. They tell each other what happened through RabbitMQ.
 | `ResultsPrepared` | exam | results worker (`results.intake`) | revision, reason, release_at, total, rows (up to 500: applicant_id, token_hash, lookup_hash, result) |
 | `ResultPublished` | results | notify worker (`notify.results`) | revision, applicant_ids (up to 500) |
 
+Each `result` in `ResultsPrepared` carries the marks, the statistics used, and `answers` (as read from the sheet) with `accepted` (the key, space separated).
+
 `token_hash` is a SHA-256 of the candidate's access key; the key itself never travels. `lookup_hash` is a SHA-256 of registration number and date of birth, for the result page without sign-in. `FeeSettled` carries name, date of birth, mobile and email because consumers need them; the broker is not reachable from outside.
 
 Events without a consumer today land in `events.unrouted`.

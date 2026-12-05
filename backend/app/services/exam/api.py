@@ -1,11 +1,12 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.services.exam import ingest, scoring
 from app.services.exam.marking import valid_key
+from app.services.exam.sheet_image import QUESTIONS
 from app.shared.staff import require_staff
 from app.shared.storage import Storage
 
@@ -26,7 +27,7 @@ class NewKey(BaseModel):
     def whole_key(cls, value: list[str]) -> list[str]:
         if not valid_key(value):
             raise ValueError(
-                "give 100 entries: accepted options such as A or AC, or X for a dropped question"
+                f"give {QUESTIONS} entries: accepted options such as A or AC, or X for a dropped question"
             )
         return value
 
@@ -92,6 +93,17 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
             raise HTTPException(422, "the file arrived damaged; send it again") from error
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
+
+    @router.get("/sheets/{barcode}/image", dependencies=only("scanning", "controller"))
+    async def view_image(barcode: str):
+        """The sheet as received (a grayscale PGM file), for a person to compare with what was read."""
+        try:
+            content = await ingest.image(sessions, storage, barcode)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "no file has been received for this sheet") from error
+        except ingest.Unavailable as error:
+            raise HTTPException(503, "the stored file is missing or altered") from error
+        return Response(content, media_type="image/x-portable-graymap")
 
     @router.post("/sheets/{barcode}/review")
     async def review(barcode: str, body: Review, who: dict = a_scanner):

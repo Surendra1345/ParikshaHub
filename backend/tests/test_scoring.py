@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from app.services.exam import ingest, scoring
 from app.services.exam.marking import DROPPED, Scored, mark, merit, two_places, valid_key
 from app.services.exam.models import Merit, Revision, Score
+from app.services.exam.sheet_image import QUESTIONS
 from app.shared.consumer import handle_once
 from app.shared.events import Event
 from app.shared.models import OutboxEvent
@@ -16,16 +17,16 @@ from tests.test_ingest import Hub, declare, deliver_events, digest
 
 
 def key_of(letter="A"):
-    return [letter] * 100
+    return [letter] * QUESTIONS
 
 
 def test_marking_rules():
     key = key_of()
     key[1], key[2], key[3] = "AB", DROPPED, "A"
-    answers = "A" + "B" + "-" + "*" + "-" * 96
+    answers = "A" + "B" + "-" + "*" + "-" * (QUESTIONS - 4)
     m = mark(answers, key)
-    assert (m.correct, m.wrong, m.blank, m.dropped, m.quarters) == (2, 1, 96, 1, 4 + 4 + 4 - 1)
-    assert valid_key(key) and not valid_key(key[:-1]) and not valid_key(["E"] * 100)
+    assert (m.correct, m.wrong, m.blank, m.dropped, m.quarters) == (2, 1, QUESTIONS - 4, 1, 4 + 4 + 4 - 1)
+    assert valid_key(key) and not valid_key(key[:-1]) and not valid_key(["E"] * QUESTIONS)
 
 
 def test_normalisation_matches_the_formula_and_rounds_half_up():
@@ -142,6 +143,9 @@ async def test_scenario_10_a_revised_key_rescores_renormalises_and_explains(sess
         )
         views = [row for chunk in chunks for row in chunk.payload["rows"]]
     assert all([c["question"] for c in v["result"]["changes"]] == [1, 2, 3, 4] for v in views)
+    # The candidate is shown what was read and what was accepted, question by question.
+    assert all(len(v["result"]["answers"]) == QUESTIONS for v in views)
+    assert all(v["result"]["accepted"].split() == revised for v in views)
 
 
 @pytest.mark.integration

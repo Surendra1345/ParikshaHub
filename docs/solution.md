@@ -20,7 +20,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | 2 | No centre overfilled | Pure allocator, unique seat constraint, SQL checks before activation | Done |
 | 3 | One seat each, deterministic allocation | Fixed ordering, run fingerprint, one active run | Done |
 | 4 | No sheet lost or scored twice | Manifest of expected sheets naming only paid candidates, content hashes, key `(barcode, key_version)`; leaving a sheet out is a recorded decision | Done; seat and shift of a sheet are not checked |
-| 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Stored; there is no screen or request to view the image |
+| 5 | Every mark traceable | Score stores image hash and key version; revision stores normalisation statistics | Done; staff can view the stored sheet, and the candidate sees each answer read and accepted |
 | 6 | Publish only when complete and final; nothing early | Publication gate; visibility needs release time and every row | Done. "Final" means the latest key |
 | 7 | Corrections are numbered revisions with a reason | One revision per key version | Done |
 | 8 | Replaced card or selection invalid everywhere | Card versions, live-card index, QR check reads current state; only changed seats are replaced | Done for cards; selections are read from the latest visible revision |
@@ -38,6 +38,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | Silent SMS loss (about 2%) and late WhatsApp receipts | Receipts are asked for; silence after 30 s counts as unconfirmed | A late receipt can cause a second message on the other channel |
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
+| "150 questions per shift, with a different paper for each shift" | Scaled down to 75 questions and one key for all shifts | Shifts are still normalised, but a paper per shift is not modelled |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
 | How an applicant proves who they are | An account by email address, proved by a mailed code; the mobile number is secondary. Locally the mail goes to a test server | The mobile number is not verified |
 | Mail has no delivery receipt | A notice is mailed once and never retried; the phone channels carry the delivery guarantee | A lost mail is not noticed |
@@ -130,6 +131,7 @@ Each has an automated test and a seeded run against the live system.
 | Releasing cards on 9 lakh test records | Activation outlasted the web server's wait; applicants without a seat were told nothing | Longer wait; the dashboard says what the card is waiting for |
 | Scenario 10 on a busy machine | An upload failed because a new database connection was given only 2 s | 10 s allowed |
 | Fresh volume | RabbitMQ sometimes failed its first start | Restart policy |
+| Scenario 3 on a database used before | The check counted older admit card notices of the same candidates and failed although nothing was wrong | It counts only the card versions the scenario withdrew |
 
 ## 8. Not built
 

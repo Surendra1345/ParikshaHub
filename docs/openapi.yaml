@@ -1544,6 +1544,61 @@
         "tags": [
           "exam"
         ]
+      },
+      "get": {
+        "summary": "View Image",
+        "description": "The sheet as received (a grayscale PGM file), for a person to compare with what was read.",
+        "operationId": "exam_view_image_sheets__barcode__image_get",
+        "parameters": [
+          {
+            "name": "barcode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Barcode"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "exam"
+        ]
       }
     },
     "/exam/sheets/{barcode}/review": {
@@ -2874,7 +2929,7 @@
         "properties": {
           "answers": {
             "type": "string",
-            "pattern": "^[ABCD\\-\\*]{100}$",
+            "pattern": "^[ABCD\\-\\*]{75}$",
             "title": "Answers"
           },
           "reviewer": {

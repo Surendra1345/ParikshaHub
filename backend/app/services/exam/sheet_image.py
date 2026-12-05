@@ -3,7 +3,7 @@
 Real scanning (skew, registration marks, stray ink) is out of scope.
 """
 
-QUESTIONS = 100
+QUESTIONS = 75  # a scaled-down paper: the brief has 150
 OPTIONS = "ABCD"
 CELL = 10
 WIDTH, HEIGHT = CELL * len(OPTIONS), CELL * QUESTIONS

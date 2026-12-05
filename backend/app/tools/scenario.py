@@ -24,6 +24,7 @@ from app.services.allocation.card_pdf import signature
 from app.services.allocation.demo import demo_candidates
 from app.services.allocation.runs import CHECKS
 from app.services.exam.marking import mark
+from app.services.exam.sheet_image import QUESTIONS
 from app.shared.broker import Publisher
 from app.shared.clock import SharedClock
 from app.shared.districts import DISTRICTS
@@ -375,10 +376,12 @@ async def scenario_3(args: argparse.Namespace, report: Report) -> None:
                                 "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
                                 "SELECT bool_or(status = 'DELIVERED') AS ok, "
                                 "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
-                                "WHERE kind = 'card' AND applicant_id = ANY(:ids) "
-                                "GROUP BY applicant_id, revision) x"
+                                "WHERE kind = 'card' AND channel IN ('whatsapp', 'sms') AND "
+                                "(applicant_id, revision) IN (SELECT * FROM unnest("
+                                "CAST(:ids AS uuid[]), CAST(:versions AS int[]))) "
+                                "GROUP BY applicant_id) x"
                             ),
-                            {"ids": list(there)},
+                            {"ids": list(there), "versions": [old[a][1] for a in there]},
                         )
                     ).one()
                 return found[0], found[1]
@@ -581,7 +584,7 @@ async def scenario_7(args: argparse.Namespace, report: Report) -> None:
             await send(barcode, good_scans[barcode])
         victim = next(b for b in order if b not in torn)
         print("fault: a different image arrives for a sheet already received")
-        report.check("conflicting image is refused", await send(victim, draw(victim, "A" * 100)), 409)
+        report.check("conflicting image is refused", await send(victim, draw(victim, "A" * QUESTIONS)), 409)
         final = await wait_for(state, lambda s: s["counts"].get("READ") == count, "all sheets read", 300)
         report.check("nothing missing, unreadable or waiting", final["counts"], {"READ": count})
 
@@ -735,7 +738,7 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
             print(f"  key {version}: merit list after {time.monotonic() - started:.1f}s")
             return version, next(r["number"] for r in done["revisions"] if r["key_version"] == version)
 
-        provisional = [rng.choice("ABCD") for _ in range(100)]
+        provisional = [rng.choice("ABCD") for _ in range(QUESTIONS)]
         first_key, first = await score(provisional, "provisional key", crash=False)
         now = await clock.now()
         await call("POST", f"/exam/revisions/{first}/publish", json={"release_at": now.isoformat()})
@@ -750,7 +753,7 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
         await wait_for(result, lambda r: r.get("revision") == first, "the provisional result", 300)
 
         revised = list(provisional)
-        changed = sorted(rng.sample(range(100), 4))
+        changed = sorted(rng.sample(range(QUESTIONS), 4))
         for q in changed[:3]:
             revised[q] = rng.choice([c for c in "ABCD" if c != provisional[q]])
         revised[changed[3]] = "X"
@@ -830,7 +833,8 @@ async def scenario_10(args: argparse.Namespace, report: Report) -> None:
                                 "SELECT count(*) FILTER (WHERE ok), count(*) FILTER (WHERE failed = 2) FROM ("
                                 "SELECT bool_or(status = 'DELIVERED') AS ok, "
                                 "count(*) FILTER (WHERE status = 'UNCONFIRMED') AS failed FROM notification "
-                                "WHERE kind = 'result' AND revision = :r AND applicant_id = ANY(:ids) "
+                                "WHERE kind = 'result' AND channel IN ('whatsapp', 'sms') "
+                                "AND revision = :r AND applicant_id = ANY(:ids) "
                                 "GROUP BY applicant_id) x"
                             ),
                             {"r": second, "ids": ids},

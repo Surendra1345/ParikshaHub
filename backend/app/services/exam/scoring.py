@@ -251,6 +251,9 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                     "shift_statistics": revision.statistics[str(m.shift)],
                     "overall_statistics": revision.statistics["overall"],
                     "changes": _changes(sheet.answers, old_key, key.answers) if old_key else [],
+                    # What was read from the sheet and what was accepted, question by question.
+                    "answers": sheet.answers,
+                    "accepted": " ".join(key.answers),
                 },
             }
             for m, sheet, score, token_hash, lookup in rows
