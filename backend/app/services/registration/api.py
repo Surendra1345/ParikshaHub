@@ -1,15 +1,16 @@
 import hashlib
 import hmac
 import secrets
-from datetime import date
+from datetime import date, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 
 from app.services.registration import payments
+from app.services.registration.districts import DISTRICTS
 from app.services.registration.gateway_client import PaymentGateway
 from app.services.registration.models import Applicant, Payment, PaymentSignal, Refund
 from app.shared.clock import Clock
@@ -17,25 +18,54 @@ from app.shared.models import OutboxEvent
 from app.shared.signing import HEADER, verify
 
 TOKEN_HEADER = "x-applicant-token"
+IST = timezone(timedelta(hours=5, minutes=30))
+MINIMUM_AGE = 18
 
 
 class NewApplication(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(min_length=1, max_length=100)
-    date_of_birth: date
+    guardian_name: str = Field(min_length=1, max_length=100)
+    date_of_birth: date = Field(ge=date(1950, 1, 1))
+    gender: Literal["female", "male", "other"]
+    mobile: str = Field(pattern=r"^[6-9]\d{9}$")
+    email: str = Field(max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    address: str = Field(min_length=5, max_length=300)
+    pincode: str = Field(pattern=r"^[1-9]\d{5}$")
+    home_district: str
+    qualification: Literal["10th", "12th", "diploma", "graduate", "postgraduate"]
+    needs_wheelchair_access: bool = False
+    needs_scribe: bool = False
     district_preferences: list[str] = Field(min_length=3, max_length=3)
+    declaration: Literal[True]
+
+    @field_validator("home_district")
+    @classmethod
+    def known_district(cls, value: str) -> str:
+        if value not in DISTRICTS:
+            raise ValueError("unknown district")
+        return value
 
     @field_validator("district_preferences")
     @classmethod
     def three_different(cls, value: list[str]) -> list[str]:
-        if len({v.strip().lower() for v in value if v.strip()}) != 3:
+        if len(set(value)) != 3 or not set(value) <= set(DISTRICTS):
             raise ValueError("give three different districts")
-        return [v.strip() for v in value]
+        return value
+
+
+def age_on(born: date, day: date) -> int:
+    return day.year - born.year - ((day.month, day.day) < (born.month, born.day))
 
 
 class Callback(BaseModel):
     order_id: str
     status: Literal["SUCCESS", "FAILED"]
     amount_paise: int
+
+
+DETAILS = tuple(f for f in NewApplication.model_fields if f != "declaration")
 
 
 def _hash(token: str) -> str:
@@ -57,13 +87,16 @@ def build_router(
 
     @router.post("/applications", status_code=201)
     async def apply(body: NewApplication):
+        now = await clock.now()
+        if age_on(body.date_of_birth, now.astimezone(IST).date()) < MINIMUM_AGE:
+            raise HTTPException(422, f"applicants must be at least {MINIMUM_AGE} years old")
         token = secrets.token_urlsafe(24)
         async with sessions.begin() as session:
             applicant = Applicant(
                 token_hash=_hash(token),
-                applied_at=await clock.now(),
+                applied_at=now,
                 status="PENDING_FEE",
-                **body.model_dump(),
+                **body.model_dump(exclude={"declaration"}),
             )
             session.add(applicant)
         return {"applicant_id": applicant.id, "token": token}
@@ -95,8 +128,9 @@ def build_router(
             )
         return {
             "applicant_id": applicant.id,
-            "name": applicant.name,
             "status": applicant.status,
+            "applied_at": applicant.applied_at,
+            **{field: getattr(applicant, field) for field in DETAILS},
             "payments": [
                 {"order_id": p.order_id, "status": p.status, "amount_paise": p.amount_paise} for p in orders
             ],

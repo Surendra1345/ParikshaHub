@@ -13,9 +13,8 @@ from datetime import timedelta
 import httpx
 from redis.asyncio import Redis
 
+from app.services.registration.districts import DISTRICTS
 from app.shared.clock import SharedClock
-
-DISTRICTS = [f"District {n:02d}" for n in range(1, 31)]
 
 
 class Report:
@@ -50,6 +49,15 @@ async def scenario_1(seed: int, report: Report) -> None:
             "/registration/applications",
             json={
                 "name": f"Demo Candidate {rng.randrange(100000)}",
+                "guardian_name": "Demo Guardian",
+                "gender": rng.choice(["female", "male", "other"]),
+                "mobile": f"90000{rng.randrange(100000):05d}",
+                "email": "candidate@example.com",
+                "address": "1 Demo Street",
+                "pincode": "500001",
+                "home_district": rng.choice(DISTRICTS),
+                "qualification": "graduate",
+                "declaration": True,
                 "date_of_birth": f"{rng.randrange(1985, 2006)}-{rng.randrange(1, 13):02d}-15",
                 "district_preferences": rng.sample(DISTRICTS, 3),
             },

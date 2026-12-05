@@ -69,8 +69,25 @@ button { margin-top: 16px; background: var(--blue); color: #fff; border: 0; bord
 button:hover { background: var(--navy); }
 footer { background: var(--navy); color: #d3ddf0; padding: 14px 0; font-size: 0.875rem; }
 
-.form { display: grid; gap: 14px; max-width: 420px; }
+.form { display: grid; gap: 18px; max-width: 640px; }
+.form[hidden] { display: none; }
 .form label { display: grid; gap: 4px; font-weight: 600; }
-input, select { font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); }
-input:focus-visible, select:focus-visible { outline: 3px solid var(--saffron); outline-offset: 1px; }
+.form small { font-weight: 400; color: var(--muted); }
+.form label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
+.form label.check input { margin-top: 5px; }
+.form button { justify-self: start; margin-top: 0; }
+fieldset { display: grid; gap: 14px; margin: 0; padding: 16px 20px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+legend { font-weight: 700; color: var(--navy); padding: 0 6px; }
+.panel { max-width: 640px; }
+.details { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; margin: 0; max-width: 640px; }
+.details div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.details div:last-child { border-bottom: 0; }
+.details dt { color: var(--muted); }
+.details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+button.secondary { background: var(--surface); color: var(--blue); border: 1px solid var(--blue); }
+button.secondary:hover { background: #e8eef8; }
+@media (max-width: 520px) { .details div { grid-template-columns: 1fr; gap: 0; } }
+input, select, textarea { font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--saffron); outline-offset: 1px; }
 button:disabled { opacity: 0.6; cursor: default; }
