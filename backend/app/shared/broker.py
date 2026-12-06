@@ -39,6 +39,8 @@ ALLOCATION_INTAKE = Subscription("allocation.intake", ("FeeSettled",))
 ALLOCATION_RUN = Subscription("allocation.run", ("AllocationRequested",))
 
 ADMIT_CARDS = Subscription("admitcard.bulk", ("AdmitCardBatchRequested",))
+# A reissued card goes here, to its own workers, so it never waits behind a bulk run.
+URGENT_CARDS = Subscription("admitcard.urgent", ("AdmitCardUrgentRequested",))
 
 SHEET_INGEST = Subscription("ingest.sheet", ("SheetUploaded",))
 EXAM_INTAKE = Subscription("exam.intake", ("FeeSettled",))
@@ -54,6 +56,7 @@ SUBSCRIPTIONS: tuple[Subscription, ...] = (
     ALLOCATION_INTAKE,
     ALLOCATION_RUN,
     ADMIT_CARDS,
+    URGENT_CARDS,
     SHEET_INGEST,
     EXAM_INTAKE,
     SCORING,

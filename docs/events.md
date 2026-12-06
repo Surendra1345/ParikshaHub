@@ -30,6 +30,7 @@ Services share no database. They tell each other what happened through RabbitMQ.
 | `AllocationActivated` | allocation | none yet | run_id, seated, output_hash |
 | `AdmitCardsReplaced` | allocation | notify worker (`notify.cards`) | run_id, cards (up to 500: applicant_id, version withdrawn) |
 | `AdmitCardBatchRequested` | allocation | admit card worker (`admitcard.bulk`) | run_id, batch |
+| `AdmitCardUrgentRequested` | allocation | urgent admit card worker (`admitcard.urgent`) | run_id, batch (-1), applicant_id |
 | `AdmitCardsIssued` | admit card worker | notify worker (`notify.cards`) | run_id, batch, count, cards (up to 100: applicant_id, version) |
 | `SheetUploaded` | exam | ingest worker (`ingest.sheet`) | barcode, sha256 |
 | `SheetRejected` | ingest worker | notify worker (`notify.alerts`): mails the scanning staff | barcode, batch_id, reason |

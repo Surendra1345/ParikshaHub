@@ -94,6 +94,16 @@ def build_router(sessions: runs.Sessions, token: str) -> APIRouter:
         except cards.NoActiveRun as error:
             raise HTTPException(409, "activate an allocation run first") from error
 
+    @router.post("/cards/{applicant_id}/regenerate", status_code=202)
+    async def regenerate_card(applicant_id: UUID):
+        """A new version of one card, made ahead of the bulk run."""
+        try:
+            return await cards.regenerate(sessions, applicant_id)
+        except cards.NoActiveRun as error:
+            raise HTTPException(409, "activate an allocation run first") from error
+        except cards.NoSeat as error:
+            raise HTTPException(404, "this candidate has no seat in the active run") from error
+
     @router.get("/cards/progress")
     async def card_progress():
         return await cards.progress(sessions)

@@ -467,6 +467,105 @@ async def scenario_4(args: argparse.Namespace, report: Report) -> None:
     await database.dispose()
 
 
+async def scenario_5(args: argparse.Namespace, report: Report) -> None:
+    """One card is reissued while the bulk run is still going. It is made first, and nothing else changes."""
+    database = create_async_engine(os.environ["ALLOCATION_DATABASE_URL"])
+    people = demo_candidates(args.seed, args.applicants if args.applicants_given else 1000)
+    ids = [UUID(p.id) for p in people]
+
+    async def rows(query: str, **values):
+        async with database.connect() as connection:
+            return (await connection.execute(text(query), values)).all()
+
+    async def scalar(query: str, **values):
+        return (await rows(query, **values))[0][0]
+
+    publisher = Publisher(os.environ["RABBITMQ_URL"])
+    for p in people:
+        await publisher.publish(fee_settled(p))
+    await publisher.close()
+    await wait_for(
+        lambda: scalar("SELECT count(*) FROM candidate WHERE applicant_id = ANY(:ids)", ids=ids),
+        lambda count: count == len(people),
+        "candidates to arrive",
+    )
+    total = await scalar("SELECT count(*) FROM candidate")
+    if total > 50_000:
+        raise SystemExit(f"RESULT: NOT RUN ({total} candidates are stored; run `docker compose down -v`.)")
+
+    async with httpx.AsyncClient(
+        base_url=os.environ["GATEWAY_URL"] + "/allocation",
+        headers={"x-staff-token": os.environ["STAFF_TOKEN"]},
+        timeout=180,
+    ) as api:
+
+        async def call(method, path, **kwargs):
+            response = await api.request(method, path, **kwargs)
+            response.raise_for_status()
+            return response.json()
+
+        await call("POST", "/centres/demo", json={"seed": args.seed, "count": 30})
+        run_id = (await call("POST", "/runs"))["run_id"]
+        await wait_for(
+            lambda: call("GET", f"/runs/{run_id}"), lambda r: r["status"] != "REQUESTED", "the run"
+        )
+        async with database.begin() as connection:
+            await connection.execute(
+                text("UPDATE admit_card SET status = 'REVOKED' WHERE status IN ('QUEUED', 'ISSUED')")
+            )
+        await call("POST", f"/runs/{run_id}/activate")
+        await call("POST", "/cards/generate")
+        person = (
+            await rows(
+                "SELECT applicant_id FROM admit_card WHERE status = 'QUEUED' ORDER BY batch DESC LIMIT 1"
+            )
+        )[0][0]
+        print("  the bulk run has started; reissuing the card of someone in its last batch")
+        started = time.monotonic()
+        answer = await call("POST", f"/cards/{person}/regenerate")
+        await wait_for(
+            lambda: rows(
+                "SELECT status FROM admit_card WHERE id = :id", id=answer["card_id"]
+            ),
+            lambda r: r[0][0] == "ISSUED",
+            "the reissued card",
+            120,
+        )
+        waited = time.monotonic() - started
+        progress = await call("GET", "/cards/progress")
+        print(f"  reissued card ready after {waited:.1f}s; bulk cards still waiting: {progress['queued']}")
+        report.check("new card is version 2 or later", answer["version"] >= 2, True)
+        report.check("the bulk run was still going when it was ready", progress["queued"] > 0, True)
+        await wait_for(
+            lambda: call("GET", "/cards/progress"),
+            lambda p: p["queued"] == 0,
+            "the rest of the bulk run",
+            900,
+        )
+        report.check(
+            "everyone has exactly one live card",
+            await scalar(
+                "SELECT count(*) FROM (SELECT applicant_id FROM admit_card WHERE status <> 'REVOKED' "
+                "GROUP BY applicant_id HAVING count(*) = 1) x"
+            ),
+            total,
+        )
+        report.check(
+            "only one card was made on the urgent path",
+            await scalar("SELECT count(*) FROM admit_card WHERE batch = -1"),
+            1,
+        )
+        report.check(
+            "the reissued card is one version after the card it replaced",
+            answer["version"],
+            await scalar(
+                "SELECT max(version) FROM admit_card WHERE applicant_id = :p AND status = 'REVOKED'", p=person
+            )
+            + 1,
+        )
+    await database.dispose()
+
+
 async def scenario_7(args: argparse.Namespace, report: Report) -> None:
     """A hub's uploads break off, arrive damaged and are repeated. No sheet lost or taken twice."""
     rng = random.Random(args.seed)
@@ -804,6 +903,7 @@ SCENARIOS = {
     2: scenario_2,
     3: scenario_3,
     4: scenario_4,
+    5: scenario_5,
     7: scenario_7,
     10: scenario_10,
     11: scenario_11,
