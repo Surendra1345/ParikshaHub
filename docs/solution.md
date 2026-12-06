@@ -49,7 +49,9 @@ Invariants 2 to 4 are also tested under random sequences of actions (`backend/te
 | Exam dates | Not in the brief; fixed made-up dates per shift | Assumption |
 | Result day against signing in | A result page takes registration number and date of birth and asks only the results service, rate limited per address | Weaker than a password |
 | Preferred districts full | Nearest other district in a fixed list; the run reports the count | "Nearest" is not real geography |
-| Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it |
+| Stack | Python and FastAPI instead of the listed Node.js | A departure from the brief, chosen so the author can maintain and explain it. Nothing in the design depends on the language: the outbox and inbox tables, the unique indexes and constraints, and the RabbitMQ queues and retry rules would work the same in Node.js, for example with Express, Drizzle and amqplib. The risks that matter (money, seats, sheets) are held by PostgreSQL and the broker, not by Python |
+| Board chairman and helpdesk logins | No separate roles. The exam controller schedules and releases results, which covers the chairman's "exact minute"; `/notify/unreached` and the candidate's own message list cover what the helpdesk needs | A chairman or helpdesk screen with its own login is not built |
+| Questions per paper | 75, set once as `QUESTIONS` in `sheet_image.py`, not 150 | The sheet image generator and the answer reader both depend on it; changing it late risked both, and no rule depends on the count |
 
 ## 4. Architecture
 
