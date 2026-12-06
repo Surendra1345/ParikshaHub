@@ -11,6 +11,7 @@ export function Allocation() {
   const [cards, setCards] = useState({ queued: 0, issued: 0, revoked: 0 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
 
   const refresh = useCallback(async () => {
     if (!token) return;
@@ -26,11 +27,13 @@ export function Allocation() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  async function act(path: string, body: unknown) {
+  async function act(path: string, body: unknown, success: string) {
     setBusy(true);
     setError("");
+    setDone("");
     try {
       await allocationRequest(token, path, body);
+      setDone(success);
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -39,10 +42,13 @@ export function Allocation() {
     }
   }
 
+  const waiting = data?.runs.some((r) => r.status === "REQUESTED") ?? false;
+
   return (
     <>
       <h1>Seat allocation</h1>
       {error && <p className="alert" role="alert">{error}</p>}
+      {done && <p role="status">{done}</p>}
 
       {!data && (
         <p>
@@ -57,17 +63,23 @@ export function Allocation() {
             <strong>{number(data.seats)}</strong> seats across 3 shifts
           </p>
           <div className="actions">
-            <button className="secondary" disabled={busy} onClick={() => act("/centres/demo", { seed: 1, count: 450 })}>
+            <button className="secondary" disabled={busy} onClick={() => act("/centres/demo", { seed: 1, count: 450 }, "Centres loaded.")}>
               Load 450 demo centres
             </button>
-            <button disabled={busy || data.centres === 0} onClick={() => act("/runs", {})}>Run allocation</button>
+            <button
+              disabled={busy || data.centres === 0 || waiting}
+              onClick={() => act("/runs", {}, "Run requested. It stays “requested” until the work finishes; then press Activate.")}
+            >
+              Run allocation
+            </button>
           </div>
+          {waiting && <p className="muted">A run is still waiting or working. Start another when it has finished.</p>}
           <h2>Admit cards</h2>
           <p>
             <strong>{number(cards.issued)}</strong> issued · <strong>{number(cards.queued)}</strong> waiting ·{" "}
             <strong>{number(cards.revoked)}</strong> replaced
           </p>
-          <button disabled={busy || !data.runs.some((r) => r.status === "ACTIVE")} onClick={() => act("/cards/generate", {})}>
+          <button disabled={busy || !data.runs.some((r) => r.status === "ACTIVE")} onClick={() => act("/cards/generate", {}, "Release requested. The counts above show the progress.")}>
             Release admit cards
           </button>
           <h2>A centre cannot be used</h2>
@@ -77,7 +89,7 @@ export function Allocation() {
               event.preventDefault();
               const id = String(new FormData(event.currentTarget).get("centre")).trim().toUpperCase();
               if (window.confirm(`Close centre ${id}? Then run, activate and release to move its candidates.`))
-                act(`/centres/${encodeURIComponent(id)}/close`, {});
+                act(`/centres/${encodeURIComponent(id)}/close`, {}, "Centre closed. Run allocation, activate it and release cards to move its candidates.");
             }}
           >
             <label>Centre code<input name="centre" required maxLength={20} placeholder="C001" /></label>
@@ -107,7 +119,7 @@ export function Allocation() {
                     <td>{run.output_hash?.slice(0, 12) ?? "—"}</td>
                     <td>
                       {canActivate(run) && (
-                        <button disabled={busy} onClick={() => act(`/runs/${run.id}/activate`, {})}>Activate</button>
+                        <button disabled={busy} onClick={() => act(`/runs/${run.id}/activate`, {}, "Run activated. Now release the admit cards.")}>Activate</button>
                       )}
                     </td>
                   </tr>

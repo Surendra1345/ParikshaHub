@@ -23,6 +23,7 @@ export async function allocationRequest<T>(token: string, path: string, body?: u
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 401) throw new Error("Sign in as exam controller again.");
+  if (response.status === 403) throw new Error("This page is for the exam controller. Sign out and sign in as the controller.");
   if (!response.ok) {
     const failure = (await response.json().catch(() => null)) as { detail?: unknown } | null;
     throw new Error(typeof failure?.detail === "string" ? failure.detail : `Request failed (${response.status}).`);

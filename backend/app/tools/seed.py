@@ -1,5 +1,5 @@
 """Loads made-up demo data into an empty platform, through the same interfaces people use:
-centres, two applicant accounts, paid applications, one allocation and released admit cards.
+centres, applicant accounts, paid applications, one allocation and released admit cards.
 
 Run once on each start by the demo-data service. A platform that already holds an allocation or
 real numbers of candidates is left alone.
@@ -115,10 +115,8 @@ class Seed:
         await self.pay(await self.account(ACCOUNT, 1))
         await self.account(UNPAID, 2)
         for number in range(3, 3 + OTHERS):
-            body = application(number, f"candidate{number}@example.com")
-            await self.pay(
-                await self.call("POST", "/registration/applications", json=body, headers=self.staff)
-            )
+            # Through an account, like the first two, so that each has a registration number.
+            await self.pay(await self.account(f"candidate{number}@example.com", number))
         await self.until(
             "candidates at the seat desk",
             lambda: self.call("GET", "/allocation/summary", headers=self.staff),
