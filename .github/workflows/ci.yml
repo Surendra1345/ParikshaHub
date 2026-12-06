@@ -50,6 +50,7 @@ jobs:
       - run: docker compose run --rm scenario 2 --seed 42
       - run: docker compose run --rm scenario 3 --seed 42
       - run: docker compose run --rm scenario 4 --seed 42
+      - run: docker compose run --rm scenario 5 --seed 42
       - run: docker compose run --rm scenario 7 --seed 42
       - run: docker compose run --rm scenario 10 --seed 42
       - run: docker compose run --rm scenario 12 --seed 42

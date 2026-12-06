@@ -20,9 +20,14 @@ from app.shared.storage import Storage
 log = logging.getLogger("parikshahub.admit-cards")
 
 BATCH = 100
+URGENT_BATCH = -1  # cards made one at a time, outside the numbered bulk batches
 
 
 class NoActiveRun(Exception):
+    pass
+
+
+class NoSeat(Exception):
     pass
 
 
@@ -60,7 +65,9 @@ async def generate(sessions: Sessions) -> dict:
         batches = (
             await session.scalars(
                 select(AdmitCard.batch)
-                .where(AdmitCard.run_id == run.id, AdmitCard.status == "QUEUED")
+                .where(
+                    AdmitCard.run_id == run.id, AdmitCard.status == "QUEUED", AdmitCard.batch != URGENT_BATCH
+                )
                 .distinct()
                 .order_by(AdmitCard.batch)
             )
@@ -73,6 +80,62 @@ async def generate(sessions: Sessions) -> dict:
                 {"run_id": str(run.id), "batch": batch},
             )
         return {"run_id": run.id, "queued": queued.rowcount, "batches": len(batches)}
+
+
+async def regenerate(sessions: Sessions, applicant_id: UUID) -> dict:
+    """Replaces one candidate's card with a new version, made ahead of the bulk run.
+
+    The old card stops being valid at once. The new one goes to the urgent queue, which only
+    this kind of work uses, so it is not behind any of the bulk batches. Repeating the request
+    while the new card is still waiting changes nothing.
+    """
+    async with sessions.begin() as session:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('allocation.activate'))"))
+        run = await session.scalar(select(Run).where(Run.status == "ACTIVE"))
+        if run is None:
+            raise NoActiveRun
+        seat = await session.scalar(
+            select(Assignment).where(Assignment.run_id == run.id, Assignment.applicant_id == applicant_id)
+        )
+        if seat is None:
+            raise NoSeat
+        live = await live_card(session, applicant_id)
+        if live is not None and live.status == "QUEUED" and live.batch == URGENT_BATCH:
+            return {"card_id": live.id, "version": live.version, "already_queued": True}
+        version = 1
+        if live is not None:
+            version = live.version + 1
+            live.status = "REVOKED"
+            await session.flush()
+            if live.issued_at:
+                add_event(
+                    session,
+                    "AdmitCardsReplaced",
+                    str(run.id),
+                    {
+                        "run_id": str(run.id),
+                        "cards": [{"applicant_id": str(applicant_id), "version": live.version}],
+                    },
+                )
+        card = AdmitCard(
+            run_id=run.id,
+            applicant_id=applicant_id,
+            version=version,
+            batch=URGENT_BATCH,
+            status="QUEUED",
+            centre_id=seat.centre_id,
+            shift=seat.shift,
+            seat_no=seat.seat_no,
+        )
+        session.add(card)
+        await session.flush()
+        add_event(
+            session,
+            "AdmitCardUrgentRequested",
+            str(run.id),
+            {"run_id": str(run.id), "batch": URGENT_BATCH, "applicant_id": str(applicant_id)},
+        )
+        return {"card_id": card.id, "version": version, "already_queued": False}
 
 
 def make_batch_handler(
@@ -89,12 +152,15 @@ def make_batch_handler(
 
     async def handle(session: AsyncSession, event: Event) -> None:
         run_id, batch = UUID(event.payload["run_id"]), event.payload["batch"]
+        wanted = [AdmitCard.run_id == run_id, AdmitCard.batch == batch, AdmitCard.status == "QUEUED"]
+        if event.payload.get("applicant_id"):
+            wanted.append(AdmitCard.applicant_id == UUID(event.payload["applicant_id"]))
         rows = (
             await session.execute(
                 select(AdmitCard, CandidateRow, CentreRow.district)
                 .join(CandidateRow, CandidateRow.applicant_id == AdmitCard.applicant_id)
                 .join(CentreRow, CentreRow.id == AdmitCard.centre_id)
-                .where(AdmitCard.run_id == run_id, AdmitCard.batch == batch, AdmitCard.status == "QUEUED")
+                .where(*wanted)
                 .order_by(AdmitCard.applicant_id)
                 .with_for_update(of=AdmitCard)
             )

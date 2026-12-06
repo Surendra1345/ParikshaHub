@@ -217,6 +217,31 @@ services:
       rabbitmq: { condition: service_healthy }
       storage: { condition: service_healthy }
 
+  admit-card-urgent-worker:
+    # Makes reissued cards from the urgent queue only, so they never wait behind a bulk run.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.card_worker", "urgent"]
+    deploy:
+      replicas: 1
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      # Lets the scenario runner kill a worker. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
   ingest-worker:
     # Reads uploaded answer sheets. Scale with --scale ingest-worker=4.
     image: parikshahub-app
@@ -361,6 +386,7 @@ services:
       payment-worker: { condition: service_started }
       allocation-worker: { condition: service_started }
       admit-card-worker: { condition: service_started }
+      admit-card-urgent-worker: { condition: service_started }
       mail: { condition: service_started }
 
   payment-worker:
@@ -425,6 +451,7 @@ services:
       allocation: { condition: service_healthy }
       allocation-worker: { condition: service_started }
       admit-card-worker: { condition: service_started }
+      admit-card-urgent-worker: { condition: service_started }
       exam: { condition: service_healthy }
       ingest-worker: { condition: service_started }
       scoring-worker: { condition: service_started }

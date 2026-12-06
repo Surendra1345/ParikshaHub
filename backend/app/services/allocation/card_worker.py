@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import sys
 from uuid import UUID
 
 import aio_pika
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.services.allocation.cards import make_batch_handler
 from app.services.allocation.config import CardSettings
-from app.shared.broker import ADMIT_CARDS
+from app.shared.broker import ADMIT_CARDS, URGENT_CARDS
 from app.shared.consumer import consume
 from app.shared.database import Database
 from app.shared.logs import configure_logging
@@ -34,7 +35,7 @@ def crash_switch(redis: Redis):
     return before_card
 
 
-async def main() -> None:
+async def main(queue: str = "bulk") -> None:
     configure_logging()
     settings = CardSettings()
     sessions = async_sessionmaker(Database(settings.database_url).engine, expire_on_commit=False)
@@ -46,10 +47,11 @@ async def main() -> None:
     )
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     async with connection:
-        await consume(await connection.channel(), ADMIT_CARDS, sessions, handler, prefetch=2)
-        log.info("admit card worker started")
+        subscription = URGENT_CARDS if queue == "urgent" else ADMIT_CARDS
+        await consume(await connection.channel(), subscription, sessions, handler, prefetch=2)
+        log.info("admit card worker started on the %s queue", queue)
         await asyncio.Future()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "bulk"))

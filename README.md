@@ -157,7 +157,7 @@ parikshahub/
 │   │   ├── test_payments.py        scenario 1 and invariant 1, including random actions
 │   │   ├── test_application_form.py  what an application must contain
 │   │   ├── test_allocation.py      scenario 2, seat rules and keeping seats, on random inputs
-│   │   ├── test_admit_cards.py     scenario 4, card replacement, QR signatures
+│   │   ├── test_admit_cards.py     scenarios 4 and 5, card replacement, QR signatures
 │   │   ├── test_ingest.py          scenario 7 and invariant 4 on random uploads
 │   │   ├── test_scoring.py         scenario 10, marking and merit rules
 │   │   ├── test_publication.py     release time and notification rules
@@ -460,6 +460,8 @@ Scale the workers:
 docker compose up -d --scale admit-card-worker=4
 ```
 
+**Urgent reissues.** `POST /allocation/cards/{applicant_id}/regenerate` (controller) revokes one candidate's card and makes the next version on a separate queue, `admitcard.urgent`, read only by `admit-card-urgent-worker`. A bulk run, however long, never delays it. Scenario 5 shows it: with 1,020 bulk cards still waiting, the reissued card was ready in 1 second. No photo upload exists, so nothing but the controller triggers it.
+
 Measured speed on the 8 GB Mac: about 16 to 23 cards a second with two workers, including two injected crashes. Nine lakh cards at that rate would take over 15 hours, so a full release needs more workers on a larger machine or faster drawing. This is not yet tested.
 
 ## Answer sheets
@@ -578,6 +580,7 @@ docker compose run --rm --build scenario 1 --seed 42
 | 2 | Seats allocated for nine lakh: no overfill, needs met, rerun identical | Passes locally |
 | 3 | A centre cancels: only its candidates move, old cards refused, new ones issued, told once | Passes locally |
 | 4 | Workers killed while generating admit cards: no gaps, no duplicates | Passes locally |
+| 5 | One card reissued while the bulk run is going: made first on its own urgent queue and worker, nobody else changes (no photo feature; the controller triggers it) | Passes locally |
 | 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
 | 10 | Revised key changes 3 answers and drops 1, scoring workers killed | Passes locally |
 | 11 | Scoring worker crashes halfway through re-scoring | Passes locally at 20,000 sheets |

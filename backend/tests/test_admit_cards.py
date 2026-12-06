@@ -210,3 +210,67 @@ async def test_only_the_owner_can_download_the_card(sessions):
     assert news.payload["cards"] == [{"applicant_id": owner.id, "version": 1}]
     assert mine.status_code == 200 and mine.content.startswith(b"%PDF")
     assert stranger.status_code == nobody.status_code == 404
+
+
+async def urgent_events(sessions):
+    async with sessions() as session:
+        rows = await session.scalars(
+            select(OutboxEvent).where(OutboxEvent.type == "AdmitCardUrgentRequested")
+        )
+        return [
+            Event(
+                event_id=r.event_id,
+                type=r.type,
+                occurred_at=OPENED,
+                aggregate_id=r.aggregate_id,
+                payload=r.payload,
+                trace_id="t",
+            )
+            for r in rows
+        ]
+
+
+@pytest.mark.integration
+async def test_scenario_5_one_card_is_reissued_ahead_of_the_bulk_run_and_only_that_card(sessions):
+    await activated(sessions, 250)
+    await cards.generate(sessions)
+    handler = cards.make_batch_handler(MemoryStorage(), "http://x", "s")
+    bulk = await batch_events(sessions)
+    await deliver(sessions, bulk[0], handler, "cards")  # the bulk run is only part way through
+    async with sessions() as session:
+        done = (await session.scalars(select(AdmitCard).where(AdmitCard.status == "ISSUED"))).all()
+    person = done[0].applicant_id
+
+    answer = await cards.regenerate(sessions, person)
+    assert answer["version"] == 2 and not answer["already_queued"]
+    again = await cards.regenerate(sessions, person)  # pressing the button twice
+    assert again["already_queued"] and again["card_id"] == answer["card_id"]
+
+    events = await urgent_events(sessions)
+    assert len(events) == 1 and events[0].payload["applicant_id"] == str(person)
+    # The urgent event is not in any bulk batch, so no bulk batch has to finish first.
+    assert all(e.type == "AdmitCardBatchRequested" for e in bulk)
+    storage = MemoryStorage()
+    urgent = cards.make_batch_handler(storage, "http://x", "s")
+    await deliver(sessions, events[0], urgent, "urgent")
+    await deliver(sessions, events[0], urgent, "urgent")  # delivered twice
+    assert len(storage.files) == 1  # only that one card was drawn
+
+    async with sessions() as session:
+        mine = (await session.scalars(select(AdmitCard).where(AdmitCard.applicant_id == person))).all()
+        status = await cards.progress(sessions)
+    assert {r.version: r.status for r in mine} == {1: "REVOKED", 2: "ISSUED"}
+    assert status["queued"] == 250 - len(done) and status["issued"] == len(done)
+    # The rest of the bulk run still finishes, with no second card for anyone.
+    for event in bulk[1:]:
+        await deliver(sessions, event, handler, "cards")
+    async with sessions() as session:
+        live = (await session.scalars(select(AdmitCard).where(AdmitCard.status != "REVOKED"))).all()
+    assert len(live) == 250 and len({r.applicant_id for r in live}) == 250
+
+
+@pytest.mark.integration
+async def test_a_person_without_a_seat_cannot_have_a_card_reissued(sessions):
+    await activated(sessions, 20)
+    with pytest.raises(cards.NoSeat):
+        await cards.regenerate(sessions, UUID(int=1))

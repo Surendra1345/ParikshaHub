@@ -63,6 +63,10 @@ services:
     environment:
       FAULTS_ENABLED: "false"
 
+  admit-card-urgent-worker:
+    environment:
+      FAULTS_ENABLED: "false"
+
   scoring-worker:
     environment:
       FAULTS_ENABLED: "false"
