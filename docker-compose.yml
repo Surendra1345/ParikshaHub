@@ -289,6 +289,11 @@ services:
       VENDOR_URL: http://messaging:3000
       SMS_PER_SECOND: ${SMS_PER_SECOND:-95}
       WHATSAPP_PER_SECOND: ${WHATSAPP_PER_SECOND:-0}
+      # Real WhatsApp through Twilio, only for the listed numbers. All empty means the simulator.
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}
+      WHATSAPP_REAL_NUMBERS: ${WHATSAPP_REAL_NUMBERS:-}
       # Who is mailed when something needs a person, such as an unreadable sheet.
       ALERT_EMAIL: ${ALERT_EMAIL:-scanning@parikshahub.test}
       SMTP_HOST: ${SMTP_HOST:-mail}

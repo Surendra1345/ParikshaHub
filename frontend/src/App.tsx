@@ -1,4 +1,5 @@
 import { Route, Routes } from "react-router-dom";
+import { CandidatesOnly } from "./components/CandidatesOnly";
 import { Layout } from "./components/Layout";
 import { Allocation } from "./pages/Allocation";
 import { Apply } from "./pages/Apply";
@@ -21,15 +22,15 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="roles/:roleId" element={<RolePage />} />
-        <Route path="apply" element={<Apply />} />
+        <Route path="apply" element={<CandidatesOnly><Apply /></CandidatesOnly>} />
         <Route path="allocation" element={<Allocation />} />
         <Route path="staff" element={<Staff />} />
-        <Route path="login" element={<Login />} />
-        <Route path="dashboard" element={<Dashboard />} />
-        <Route path="pay/:orderId" element={<Pay />} />
+        <Route path="login" element={<CandidatesOnly><Login /></CandidatesOnly>} />
+        <Route path="dashboard" element={<CandidatesOnly><Dashboard /></CandidatesOnly>} />
+        <Route path="pay/:orderId" element={<CandidatesOnly><Pay /></CandidatesOnly>} />
         <Route path="receipt" element={<Receipt />} />
         <Route path="result" element={<Results />} />
-        <Route path="posts" element={<Posts />} />
+        <Route path="posts" element={<CandidatesOnly><Posts /></CandidatesOnly>} />
         <Route path="verify" element={<Verify />} />
         <Route path="status" element={<SystemStatus />} />
         <Route path="*" element={<NotFound />} />

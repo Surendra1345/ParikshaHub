@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { Controller, Department, Expert, Finance, Scanning } from "../components/StaffPanels";
 import { remember, savedSignIn, signIn, type SignedIn } from "../staff";
 
@@ -13,12 +14,21 @@ const PANELS: Record<string, { title: string; panel: (props: { session: string }
 export function Staff() {
   const [who, setWho] = useState<SignedIn | null>(savedSignIn);
   const [error, setError] = useState("");
+  const navigate = useNavigate();
+
+  /** The menu depends on who is signed in, so the page is entered again after a change. */
+  function change(next: SignedIn | null) {
+    remember(next);
+    setWho(next);
+    setError("");
+    navigate("/staff", { replace: true });
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     signIn(String(data.get("email")), String(data.get("password")))
-      .then((signed) => { remember(signed); setWho(signed); setError(""); })
+      .then(change)
       .catch((e: Error) => setError(e.message));
   }
 
@@ -47,7 +57,7 @@ export function Staff() {
       <h1>{role.title}</h1>
       <p className="muted">
         Signed in as <strong>{who.email}</strong>{" "}
-        <button className="secondary" onClick={() => { remember(null); setWho(null); }}>Sign out</button>
+        <button className="secondary" onClick={() => change(null)}>Sign out</button>
       </p>
       <Panel session={who.session} />
     </>

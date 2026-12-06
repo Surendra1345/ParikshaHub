@@ -366,6 +366,33 @@ Passwords are stored as salted scrypt hashes, computed off the request loop; reg
 
 An admit card appears only after the controller runs seat allocation, activates it and releases cards. A candidate who pays after a run waits for the next one.
 
+## Real mail and WhatsApp
+
+A local run sends nothing outside the computer. Both can be switched on with a `.env` file beside `docker-compose.yml` holding only the lines needed, followed by `docker compose up -d`. `.env` is ignored by Git.
+
+**Mail (any SMTP server).** With Gmail, create an app password in the Google account (it needs 2-step verification):
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_STARTTLS=true
+SMTP_USER=your-address@gmail.com
+SMTP_PASSWORD=your-app-password
+MAIL_FROM=ParikshaHub <your-address@gmail.com>
+```
+
+Account codes and notices then reach real inboxes. Addresses at `example.com`, `example.net`, `example.org`, `*.test`, `*.example`, `*.invalid` and `*.localhost` still go to the test inbox, so demo candidates, staff alerts and scenario runs mail nobody.
+
+**WhatsApp (Twilio).** In a Twilio account, open the WhatsApp sandbox and send its `join …` message from your phone:
+
+```
+TWILIO_ACCOUNT_SID=from-the-Twilio-console
+TWILIO_AUTH_TOKEN=from-the-Twilio-console
+WHATSAPP_REAL_NUMBERS=your-10-digit-number
+```
+
+Only the listed numbers (comma separated) get real messages; every other number goes to the simulator, because made-up numbers can belong to real people. Register a candidate with a listed number and pay the fee to get the first message. The sandbox accepts these free-text messages only within 24 hours of your last message to it; beyond that Twilio requires approved templates, which are not built. A message with no delivery receipt in 30 seconds falls back to SMS, which is always simulated. This path is tested against a stand-in for Twilio, not against a Twilio account.
+
 ## Seat allocation
 
 Controller screen: http://127.0.0.1:5173/allocation. Sign in as `controller@parikshahub.test` first. Load the demo centres, run the allocation, then activate the run.
@@ -460,7 +487,7 @@ Replace the registration number with one shown in an applicant's account. The sa
 
 ## Sign-in and demo logins
 
-Staff sign in at `/staff` with an email address and password given to them. There is no staff sign-up. The gateway returns a signed session (8 hours) naming the person and role; every service checks it. Sheet reviews and withdrawals are recorded under that name. Applicants use their own accounts (below).
+Staff sign in at `/staff` with an email address and password given to them. There is no staff sign-up. The gateway returns a signed session (8 hours) naming the person and role; every service checks it. Sheet reviews and withdrawals are recorded under that name. Applicants use their own accounts (below). While a staff member is signed in, the posts, applying and the other candidate pages are hidden and lead back to the staff desk.
 
 | Email | Local password | Can |
 |---|---|---|
