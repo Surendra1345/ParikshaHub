@@ -7,7 +7,7 @@ Services share no database. They tell each other what happened through RabbitMQ.
 | Field | Meaning |
 |---|---|
 | `event_id` | Unique. Consumers use it to ignore repeats. |
-| `type`, `version` | Event name and shape. Unknown payload fields are ignored. |
+| `type`, `version` | Event name and shape. Unknown payload fields are ignored, and fields a producer did not yet send are read with defaults. Tested for `FeeSettled` in three shapes (`tests/test_event_versions.py`). |
 | `occurred_at` | When it happened. |
 | `trace_id` | Follows one action across services and logs. |
 | `aggregate_id`, `sequence` | The thing the event is about. |
