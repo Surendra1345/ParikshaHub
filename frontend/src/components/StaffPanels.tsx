@@ -238,6 +238,15 @@ export function Scanning({ session }: { session: string }) {
   function show(barcode: string, answers: string | null) {
     setOpen({ barcode, answers });
     setTyped({ barcode, answers: answers ?? "" });
+    if (answers === null) {
+      // Looked up by barcode: ask what was read, so the table and the review box can be filled in.
+      staffRequest<{ answers: string | null }>(session, `/exam/sheets/${encodeURIComponent(barcode)}`)
+        .then((found) => {
+          setOpen((now) => (now?.barcode === barcode ? { barcode, answers: found.answers } : now));
+          setTyped((now) => (now.barcode === barcode ? { barcode, answers: found.answers ?? "" } : now));
+        })
+        .catch(() => {});
+    }
     // The sheet is lower on the page than the button that opens it.
     setTimeout(() => sheetBox.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 50);
   }
