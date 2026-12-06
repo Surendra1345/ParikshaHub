@@ -40,6 +40,7 @@ class CandidateRow(AllocationBase):
     name: Mapped[str] = mapped_column(default="")
     date_of_birth: Mapped[str] = mapped_column(default="")
     token_hash: Mapped[str] = mapped_column(default="")
+    registration_no: Mapped[str] = mapped_column(default="")
 
 
 class Run(AllocationBase):
