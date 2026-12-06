@@ -20,6 +20,7 @@ A platform that takes a government recruitment exam from application to final se
 | [docs/events.md](docs/events.md) | Events, producers, consumers and delivery rules |
 | [docs/openapi.yaml](docs/openapi.yaml) | API, generated from the code |
 | [docs/operations.md](docs/operations.md) | Running, scaling, failures, measured numbers |
+| [docs/system-design.pdf](docs/system-design.pdf) ([html](docs/system-design.html)) | System design: HLD, LLD, load balancing, tech stack, user flows |
 
 ## Status
 
