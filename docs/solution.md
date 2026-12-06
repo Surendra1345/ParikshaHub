@@ -120,9 +120,10 @@ Each has an automated test and a seeded run against the live system.
 | 13 | SMS at 100 a second with 2% silent loss | Passes at 2,000 candidates; 9 lakh not run |
 | 16 | A corrupt sheet enters the queue | Passes |
 | 18 | The merit list is deleted and rebuilt from history | Passes (automated tests and the controller screen; not in the scenario runner): marks are recomputed from the stored sheets and key, ranked by the same function, and compared rank by rank with the published list. History here means the stored sheets, keys and scores, not a replay of the event log |
+| 17 | One event type changes shape; old and new versions side by side | Passes (automated test, not in the scenario runner): `FeeSettled` in an older, the current and a newer version-2 shape goes through the allocation, exam and notify consumers, each takes all three, and a repeat is counted once |
 | 5 | Photo change regenerates one card first | Not built: no photos, no priority queue |
 | 9 | 12,000 paid objections | Not built |
-| 6, 8, 14, 15, 17 | | No runner entry. Parts exist (department notices for 14; withdrawing absent sheets for 15) but are not claimed |
+| 6, 8, 14, 15 | | No runner entry. Parts exist (department notices for 14; withdrawing absent sheets for 15) but are not claimed |
 
 ## 7. Bugs found while testing
 
