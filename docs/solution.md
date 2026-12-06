@@ -145,6 +145,34 @@ Each has an automated test and a seeded run against the live system.
 
 Fee waivers, answer key objections and their fee, photographs, attendance records, malpractice holds, tracing screens, staff action audit, backups, TLS between containers. Measured numbers and their limits are in [operations.md](operations.md).
 
+### Edge cases covered and not covered
+
+Covered by tests or by a scenario run (see section 6 for each scenario's state):
+
+| Area | Edge case |
+|---|---|
+| Payment | The gateway times out; the callback arrives twice or late. The fee is taken once and refunded once. |
+| Account | Five wrong passwords lock the account for 15 minutes. A second application by the same name, mobile and date of birth is refused. |
+| Seats | Candidates needing a wheelchair seat or a scribe are placed first. One seat each, and the same input gives the same result. |
+| Centre closes | Only the people seated there move; only their cards are replaced and their holders told. |
+| Admit card | A worker killed during generation. A replaced card fails the QR check at once. |
+| Sheets | An upload breaks halfway and resumes; the same batch is uploaded twice; a file arrives damaged; a mark is faint; a sheet belongs to someone who has not paid (the whole list is refused); a corrupt file enters the queue. |
+| Missing sheets | A candidate who was absent or a lost sheet is a recorded decision (who, why) and can be put back. |
+| Key change | A revised key changes answers or drops a question. Scoring is killed halfway and resumes. |
+| Publication | Nothing is visible before the release time, and a result is published only when every sheet is scored. |
+| Messages | Never twice on one channel; WhatsApp falls back to SMS; the SMS limit and 2% silent loss. |
+| Result day | Lookups keep working with the scoring service stopped. |
+| Departments | A notice is retried until accepted and applied in revision order. A department sees only its own candidates. |
+
+Not covered, or covered only in part:
+
+- Scenarios 5 and 9 (a photo change, 12,000 paid objections), fee waivers and expiry of abandoned payments are not built.
+- One answer key is applied to all sheets, although each shift has its own paper in the brief. A key per shift is the next step.
+- A scanning hub signs in with the shared scanning role. There is no separate login or key per hub, and uploads are not tied to the hub named in the list.
+- The size targets for 9 lakh notices and 9 lakh admit cards are not shown at full size (see [operations.md](operations.md)).
+- The department list shows applicant IDs, not registration numbers, because the results service does not hold them.
+- Real mail and WhatsApp were tested against stand-ins only; a Gmail login was accepted but no real message was checked end to end.
+
 ## 9. Use of AI, and how the work was checked
 
 Claude Code (Anthropic) was used to analyse the brief, propose the design and write most of the code, tests and documents, with the author choosing direction and reviewing and merging pull requests.
