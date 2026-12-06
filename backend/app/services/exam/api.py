@@ -43,6 +43,11 @@ class NewKey(BaseModel):
         return value
 
 
+class Correction(BaseModel):
+    leave_out: list[str] = Field(min_length=1, max_length=5000)
+    reason: str = Field(min_length=3, max_length=300)
+
+
 class Withdrawal(BaseModel):
     reason: Literal["ABSENT", "LOST", "UNREADABLE"]
     officer: str | None = Field(None, min_length=2, max_length=60)  # operators' scripts only
@@ -176,6 +181,17 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         release_at: datetime = body.release_at
         try:
             return {"candidates": await scoring.publish_revision(sessions, number, release_at)}
+        except ingest.NotFound as error:
+            raise HTTPException(404, "revision not found") from error
+        except ingest.Conflict as error:
+            raise HTTPException(409, str(error)) from error
+
+    @router.post("/revisions/{number}/correct", status_code=201, dependencies=only("controller"))
+    async def correct(number: int, body: Correction):
+        """A published revision's normalisation was wrong: makes the next revision, to publish as usual."""
+        try:
+            made = await scoring.correct_normalisation(sessions, number, body.leave_out, body.reason)
+            return {"revision": made}
         except ingest.NotFound as error:
             raise HTTPException(404, "revision not found") from error
         except ingest.Conflict as error:

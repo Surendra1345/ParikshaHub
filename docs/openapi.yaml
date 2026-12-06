@@ -2466,6 +2466,73 @@
         ]
       }
     },
+    "/exam/revisions/{number}/correct": {
+      "post": {
+        "summary": "Correct",
+        "description": "A published revision's normalisation was wrong: makes the next revision, to publish as usual.",
+        "operationId": "exam_correct_revisions__number__correct_post",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          },
+          {
+            "name": "x-staff-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Staff-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Correction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "exam"
+        ]
+      }
+    },
     "/exam/revisions/{number}/verify": {
       "get": {
         "summary": "Verify",
@@ -3426,6 +3493,31 @@
         },
         "type": "object",
         "title": "DemoCentres"
+      },
+      "Correction": {
+        "properties": {
+          "leave_out": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Leave Out"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "leave_out",
+          "reason"
+        ],
+        "title": "Correction"
       },
       "Entry": {
         "properties": {

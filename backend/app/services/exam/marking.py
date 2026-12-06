@@ -78,25 +78,27 @@ def two_places(value: float) -> Decimal:
     return Decimal(f"{value:.9f}").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def statistics_by_shift(scored: Sequence[Scored]) -> dict:
+def statistics_by_shift(scored: Sequence[Scored], left_out: frozenset[str] = frozenset()) -> dict:
     def describe(group):
         marks = [s.quarters / 4 for s in group]
         return {"count": len(marks), "mean": fmean(marks), "deviation": pstdev(marks)}
 
-    if not scored:
+    counted = [s for s in scored if s.applicant_id not in left_out]
+    if not counted:
         return {}
     shifts = {
-        str(n): describe([s for s in scored if s.shift == n]) for n in sorted({s.shift for s in scored})
+        str(n): describe([s for s in counted if s.shift == n]) for n in sorted({s.shift for s in counted})
     }
-    return {"overall": describe(scored), **shifts}
+    return {"overall": describe(counted), **shifts}
 
 
-def merit(scored: Sequence[Scored]) -> tuple[list[Ranked], dict]:
+def merit(scored: Sequence[Scored], left_out: frozenset[str] = frozenset()) -> tuple[list[Ranked], dict]:
     """Order: normalised marks, then fewer wrong answers, then the older candidate, then ID.
 
     Posts: down the merit list, each candidate takes their highest preference with a vacancy.
     """
-    stats = statistics_by_shift(scored)
+    # left_out: candidates who are still ranked but whose marks do not shape their shift's statistics.
+    stats = statistics_by_shift(scored, left_out)
     normalised = {}
     for s in scored:
         shift, overall = stats[str(s.shift)], stats["overall"]

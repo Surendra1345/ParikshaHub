@@ -132,14 +132,9 @@ def make_batch_scorer(before_save: Callable[[int], Awaitable[None]] | None = Non
     return handle
 
 
-async def build_revision(session: AsyncSession, event: Event) -> None:
-    """ScoringCompleted consumer: normalises every score for this key and ranks the candidates."""
-    version = event.payload["key_version"]
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.revision'))"))
-    if await session.scalar(select(Revision.number).where(Revision.key_version == version)):
-        return
-    key = await session.get_one(AnswerKey, version)
-    # Columns only: at hundreds of thousands of sheets, whole objects would not fit in memory.
+async def _scored(session: AsyncSession, version: int):
+    """Every score on a key, with what ranking needs. Columns only: at hundreds of thousands of
+    sheets, whole objects would not fit in memory."""
     rows = (
         await session.execute(
             select(
@@ -166,18 +161,11 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
         )
         for r in rows
     ]
-    ranked, stats = await asyncio.to_thread(merit, scored)
-    number = 1 + await session.scalar(select(func.coalesce(func.max(Revision.number), 0)))
-    session.add(
-        Revision(
-            number=number,
-            key_version=version,
-            reason=key.reason,
-            created_at=datetime.now(UTC),
-            statistics=stats,
-            candidates=len(ranked),
-        )
-    )
+    return rows, scored
+
+
+async def _save_revision(session: AsyncSession, revision: Revision, ranked: list, rows: list) -> None:
+    session.add(revision)
     await session.flush()
     sheet_of = {str(r.applicant_id): r for r in rows}
     for start in range(0, len(ranked), INSERTED_AT_ONCE):
@@ -185,7 +173,7 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
             insert(Merit),
             [
                 {
-                    "revision": number,
+                    "revision": revision.number,
                     "applicant_id": UUID(r.applicant_id),
                     "barcode": sheet_of[r.applicant_id].barcode,
                     "shift": sheet_of[r.applicant_id].shift,
@@ -196,6 +184,75 @@ async def build_revision(session: AsyncSession, event: Event) -> None:
                 for r in ranked[start : start + INSERTED_AT_ONCE]
             ],
         )
+
+
+async def build_revision(session: AsyncSession, event: Event) -> None:
+    """ScoringCompleted consumer: normalises every score for this key and ranks the candidates."""
+    version = event.payload["key_version"]
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.revision'))"))
+    if await session.scalar(select(Revision.number).where(Revision.key_version == version)):
+        return
+    key = await session.get_one(AnswerKey, version)
+    rows, scored = await _scored(session, version)
+    ranked, stats = await asyncio.to_thread(merit, scored)
+    number = 1 + await session.scalar(select(func.coalesce(func.max(Revision.number), 0)))
+    revision = Revision(
+        number=number,
+        key_version=version,
+        reason=key.reason,
+        created_at=datetime.now(UTC),
+        statistics=stats,
+        candidates=len(ranked),
+    )
+    await _save_revision(session, revision, ranked, rows)
+
+
+async def correct_normalisation(sessions: Sessions, number: int, leave_out: list[str], reason: str) -> int:
+    """After publication: one shift's statistics were wrong because these sheets should not have
+    shaped them. Builds the next revision on the same key, with those sheets left out of the
+    statistics (they are still ranked), and returns its number. It then goes out like any other."""
+    async with sessions.begin() as session:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.key'))"))
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.revision'))"))
+        revision = await session.get(Revision, number)
+        if revision is None:
+            raise NotFound
+        if revision.release_at is None:
+            raise Conflict("this revision is not published, so it needs no correction")
+        newest = await session.scalar(select(func.max(Revision.number)))
+        if number != newest:
+            raise Conflict(f"revision {newest} already follows it; correct that one")
+        if revision.key_version != await session.scalar(select(func.max(AnswerKey.version))):
+            raise Conflict("a newer answer key exists")
+        rows, scored = await _scored(session, revision.key_version)
+        by_barcode = {r.barcode: str(r.applicant_id) for r in rows}
+        unknown = sorted(set(leave_out) - set(by_barcode))
+        if unknown:
+            raise Conflict(f"not scored on this key: {', '.join(unknown)}")
+        left_out = frozenset(by_barcode[b] for b in leave_out)
+        counted_shifts = {s.shift for s in scored if s.applicant_id not in left_out}
+        if counted_shifts != {s.shift for s in scored}:
+            raise Conflict("a shift would be left with no sheet to normalise from")
+        before = {
+            m.applicant_id: (m.normalised, m.rank, m.post)
+            for m in await session.scalars(select(Merit).where(Merit.revision == number))
+        }
+        ranked, stats = await asyncio.to_thread(merit, scored, left_out)
+        after = {UUID(r.applicant_id): (r.normalised, r.rank, r.post) for r in ranked}
+        if after == before:
+            raise Conflict("this correction changes no mark, rank or post")
+        corrected = Revision(
+            number=newest + 1,
+            key_version=revision.key_version,
+            reason=f"Normalisation corrected: {reason}",
+            created_at=datetime.now(UTC),
+            statistics=stats,
+            candidates=len(ranked),
+            corrects=number,
+            normalisation={"exclude_from_statistics": sorted(leave_out)},
+        )
+        await _save_revision(session, corrected, ranked, rows)
+        return corrected.number
 
 
 def _changes(answers: str, old: list[str], new: list[str]) -> list[dict]:
@@ -273,6 +330,9 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                     ),
                     "shift_statistics": revision.statistics[str(m.shift)],
                     "overall_statistics": revision.statistics["overall"],
+                    "correction": {"of": revision.corrects, "reason": revision.reason}
+                    if revision.corrects
+                    else None,
                     "changes": _changes(sheet.answers, old_row.for_shift(sheet.shift), accepted(sheet.shift))
                     if old_row
                     else [],

@@ -156,6 +156,46 @@ function MeritCheck({ session, revisions }: { session: string; revisions: number
         <button type="button" disabled={!chosen} onClick={() => run("rebuild")}>Delete and rebuild</button>
       </div>
       <Status text={text} />
+      <Correction session={session} revisions={revisions} />
+    </>
+  );
+}
+
+/** Scenario 14: a published revision's normalisation was wrong; make the next revision. */
+function Correction({ session, revisions }: { session: string; revisions: number[] }) {
+  const [text, setText] = useState("");
+
+  function correct(event: FormEvent<HTMLFormElement>) {
+    const value = fields(event);
+    const barcodes = value("barcodes").split(/[\s,]+/).filter(Boolean);
+    setText("Working...");
+    staffRequest<{ revision: number }>(session, `/exam/revisions/${encodeURIComponent(value("revision"))}/correct`, {
+      leave_out: barcodes,
+      reason: value("reason"),
+    })
+      .then((r) => setText(`Revision ${r.revision} made. Schedule its publication above; departments are told once it is visible.`))
+      .catch((e: Error) => setText(e.message));
+  }
+
+  return (
+    <>
+      <h3>Correct a published normalisation</h3>
+      <form className="form" onSubmit={correct}>
+        <label>
+          Revision to correct
+          <select name="revision" defaultValue={revisions.at(-1)}>
+            {revisions.map((r) => <option key={r} value={r}>Revision {r}</option>)}
+          </select>
+        </label>
+        <label>
+          Sheets that should not shape their shift's statistics
+          <textarea name="barcodes" rows={2} required />
+          <small>Barcodes separated by spaces. They are still ranked; only the shift's average and spread change.</small>
+        </label>
+        <label>Reason<input name="reason" minLength={3} maxLength={300} required /></label>
+        <button type="submit">Make corrected revision</button>
+      </form>
+      <Status text={text} />
     </>
   );
 }
