@@ -25,7 +25,7 @@ Services share no database. They tell each other what happened through RabbitMQ.
 
 | Event | Published by | Consumed by (queue) | Payload |
 |---|---|---|---|
-| `FeeSettled` | registration | allocation (`allocation.intake`), exam (`exam.intake`), notify (`notify.intake`) | applicant_id, name, date_of_birth, token_hash, lookup_hash, mobile, email, district_preferences, post_preferences, needs_wheelchair_access, needs_scribe, applied_at |
+| `FeeSettled` | registration | allocation (`allocation.intake`), exam (`exam.intake`), notify (`notify.intake`) | applicant_id, name, registration_no, date_of_birth, token_hash, lookup_hash, mobile, email, district_preferences, post_preferences, needs_wheelchair_access, needs_scribe, applied_at |
 | `AllocationRequested` | allocation | allocation worker (`allocation.run`) | run_id |
 | `AllocationActivated` | allocation | none yet | run_id, seated, output_hash |
 | `AdmitCardsReplaced` | allocation | notify worker (`notify.cards`) | run_id, cards (up to 500: applicant_id, version withdrawn) |

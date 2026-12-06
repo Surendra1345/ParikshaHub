@@ -113,6 +113,7 @@ def make_batch_handler(
                 district,
                 row.shift,
                 row.seat_no,
+                person.registration_no,
             )
             pdf = await asyncio.to_thread(render, card, check_address(public_url, secret, card.card_id))
             await storage.put(storage_key(row.id), pdf, "application/pdf")

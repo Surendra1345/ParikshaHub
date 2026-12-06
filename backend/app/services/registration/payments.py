@@ -122,6 +122,7 @@ async def apply_signal(
                     {
                         "applicant_id": str(applicant.id),
                         "name": applicant.name,
+                        "registration_no": applicant.registration_no or "",
                         "date_of_birth": applicant.date_of_birth.isoformat(),
                         "token_hash": applicant.token_hash,
                         "lookup_hash": lookup_hash(applicant.registration_no, applicant.date_of_birth)

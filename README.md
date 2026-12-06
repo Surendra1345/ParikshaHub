@@ -37,6 +37,7 @@ A platform that takes a government recruitment exam from application to final se
 | Demo data loaded on start | Done |
 | Department simulator; signed selection notices, sent until accepted | Done |
 | Scenarios 11 (scoring crash), 12 (result day), 13 (SMS limit and loss), 16 (corrupt sheet) | Done: scenario runner |
+| Admit card prints the registration number (the application ID only for cards made before this change) | Done |
 | Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |

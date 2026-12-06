@@ -30,6 +30,7 @@ class Card:
     district: str
     shift: int
     seat_no: int
+    registration_no: str = ""
 
 
 def signature(secret: str, card_id: str) -> str:
@@ -62,7 +63,7 @@ def render(card: Card, qr_text: str) -> bytes:
     rows = [
         ("Name", card.name or "Not recorded"),
         ("Date of birth", card.date_of_birth or "Not recorded"),
-        ("Application number", card.applicant_id),
+        ("Registration number", card.registration_no or card.applicant_id),
         ("Exam district", card.district),
         ("Centre", card.centre_id),
         ("Shift", f"{card.shift} of 3"),

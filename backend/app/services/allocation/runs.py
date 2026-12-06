@@ -41,6 +41,7 @@ async def record_candidate(session: AsyncSession, event: Event) -> None:
             name=data.get("name", ""),
             date_of_birth=data.get("date_of_birth", ""),
             token_hash=data.get("token_hash", ""),
+            registration_no=data.get("registration_no", ""),
         )
         .on_conflict_do_nothing()
     )
