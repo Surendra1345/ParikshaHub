@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.exam.ingest import Conflict, NotFound, Sessions
 from app.services.exam.marking import Scored, mark, merit, question_quarters
 from app.services.exam.models import AnswerKey, ExamCandidate, Merit, Revision, Score, ScoringBatch, Sheet
+from app.services.exam.rebuild import fingerprint
 from app.shared.events import Event
 from app.shared.outbox import add_event
 
@@ -267,6 +268,9 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                     "post": m.post,
                     "key_version": revision.key_version,
                     "image_sha256": score.image_sha256,
+                    "fingerprint": fingerprint(
+                        score.image_sha256, revision.key_version, score.quarters, m.normalised, m.rank
+                    ),
                     "shift_statistics": revision.statistics[str(m.shift)],
                     "overall_statistics": revision.statistics["overall"],
                     "changes": _changes(sheet.answers, old_row.for_shift(sheet.shift), accepted(sheet.shift))

@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
-from app.services.exam import ingest, scoring
+from app.services.exam import ingest, rebuild, scoring
 from app.services.exam.marking import valid_key
 from app.services.exam.sheet_image import QUESTIONS
 from app.shared.staff import require_staff
@@ -180,5 +180,26 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
             raise HTTPException(404, "revision not found") from error
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
+
+    @router.get("/revisions/{number}/verify", dependencies=only("controller"))
+    async def verify(number: int):
+        """Works the merit list out again from the sheets and the key; changes nothing."""
+        try:
+            async with sessions() as session:
+                return await rebuild.verify(session, number)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "revision not found") from error
+
+    @router.post("/revisions/{number}/rebuild", dependencies=only("controller"))
+    async def rebuild_list(number: int):
+        """Deletes the merit list, builds it again from history, and keeps it only if it matches."""
+        try:
+            async with sessions.begin() as session:
+                report = await rebuild.wipe_and_rebuild(session, number)
+                if not report["matches"]:
+                    await session.rollback()
+                return report
+        except ingest.NotFound as error:
+            raise HTTPException(404, "revision not found") from error
 
     return router
