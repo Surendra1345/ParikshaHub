@@ -27,6 +27,8 @@ A recruitment examination platform for a fictional state board: application, fee
 | 9 | Notified at least once, never twice on a channel | Primary key per candidate, revision and channel; marked before sending; fallback; helpdesk list | Done, with the limit in section 3 |
 | 10 | No access to others' data | Per-service database logins, hashed candidate keys, role sessions; result page by registration number and date of birth | Done at a basic level |
 
+Invariants 2 to 4 are also tested under random sequences of actions (`backend/tests/test_random_sequences.py`, eight seeds each, every failure names its seed and step). The seat test mixes candidates arriving, repeated messages, centres closing, runs requested twice, runs redelivered, runs activated and a worker dying before it commits, and checks each run against the capacity rules when it is made and again when it is activated, plus one seat per candidate and one active run at all times. The sheet test mixes good, damaged, changed and repeated uploads, reading, review, withdrawal, restoring and publishing keys with every message delivered twice, and checks after each step that no declared sheet is lost, none is scored twice, and every score names the image stored for its sheet. A small test shows the checker does catch a doubled or missing score. The checks are on the stored state, not on the code that wrote it. The limit: the sequences are short (18 and 40 steps) and small (under 100 candidates, 10 sheets), and they run in one process, so true parallel workers are covered by the earlier concurrency tests, not these.
+
 ## 3. Conflicts, ambiguities and decisions
 
 | Question | Decision | Cost |
