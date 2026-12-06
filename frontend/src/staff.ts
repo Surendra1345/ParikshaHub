@@ -34,6 +34,19 @@ export function remember(who: SignedIn | null) {
   }
 }
 
+/** The service's own words: a sentence, or the first complaint about the form. */
+export function reason(detail: unknown): string | null {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: unknown; loc?: unknown[] };
+    if (typeof first?.msg === "string") {
+      const field = Array.isArray(first.loc) ? first.loc.filter((p) => p !== "body").join(" ") : "";
+      return field ? `${field}: ${first.msg}` : first.msg;
+    }
+  }
+  return null;
+}
+
 export async function staffRequest<T>(session: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -44,7 +57,7 @@ export async function staffRequest<T>(session: string, path: string, body?: unkn
   if (response.status === 403) throw new Error("Your role may not do this.");
   if (!response.ok) {
     const failure = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-    throw new Error(typeof failure?.detail === "string" ? failure.detail : `Request failed (${response.status}).`);
+    throw new Error(reason(failure?.detail) ?? `Request failed (${response.status}).`);
   }
   return (await response.json()) as T;
 }

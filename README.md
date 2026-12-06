@@ -244,7 +244,7 @@ Stop with `docker compose down` (add `-v` to delete all local data).
 
 ### Demo data
 
-The first start of an empty platform loads made-up data through the public interfaces: 30 centres, 21 paid applicants with seats and admit cards, and one applicant who has not paid. It is skipped if the platform already holds data, and switched off with `DEMO_DATA=false` (always off on a server).
+The first start of an empty platform loads made-up data through the public interfaces: 30 centres, 21 paid applicants with seats and admit cards, and one applicant who has not paid. Each has an account (`candidate3@example.com` to `candidate22@example.com` use the same demo password) and a registration number, so the exam day command sends a sheet for every one of them. It is skipped if the platform already holds data, and switched off with `DEMO_DATA=false` (always off on a server).
 
 | Demo applicant (local) | Password | State |
 |---|---|---|

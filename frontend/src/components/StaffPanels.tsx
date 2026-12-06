@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { postName, usePosts } from "../posts";
 import { parseKey, QUESTIONS, staffRequest } from "../staff";
@@ -124,13 +124,13 @@ function HeldSheets({ session }: { session: string }) {
 
 export function Controller({ session }: { session: string }) {
   const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
-  const notices = useStaffData<Record<string, unknown>>(session, "/notify/counts");
+  const notices = useStaffData<Record<string, number>>(session, "/notify/counts");
   const { message, send } = useAction(session, refresh);
 
   function publish(event: FormEvent<HTMLFormElement>) {
     const value = fields(event);
     send(
-      `/exam/revisions/${value("revision")}/publish`,
+      `/exam/revisions/${encodeURIComponent(value("revision"))}/publish`,
       { release_at: new Date(value("release_at")).toISOString() },
       "Sent for publication. It becomes visible at the time you chose.",
     );
@@ -153,7 +153,15 @@ export function Controller({ session }: { session: string }) {
       )}
       <h3>Schedule publication</h3>
       <form className="form" onSubmit={publish}>
-        <label>Revision<input name="revision" type="number" min={1} required /></label>
+        <label>
+          Revision
+          <select key={data?.revisions.length ?? 0} name="revision" required defaultValue={data?.revisions.at(-1)?.number}>
+            {data?.revisions.map((r) => (
+              <option key={r.number} value={r.number}>Revision {r.number}: {r.reason}</option>
+            ))}
+            {!data?.revisions.length && <option value="">No revision yet. Publish a key first.</option>}
+          </select>
+        </label>
         <label>Visible from<input name="release_at" type="datetime-local" required /></label>
         <button type="submit">Publish</button>
       </form>
@@ -161,7 +169,15 @@ export function Controller({ session }: { session: string }) {
       <HeldSheets session={session} />
       <h2>Notifications</h2>
       <Problem text={notices.error} />
-      <pre>{notices.data ? JSON.stringify(notices.data, null, 2) : "…"}</pre>
+      {notices.data && (
+        <Table
+          head={["Channel", "Status", "Messages"]}
+          rows={Object.entries(notices.data).map(([key, total]) => {
+            const [channel, status] = key.split(".");
+            return [channel, status, String(total)];
+          })}
+        />
+      )}
     </>
   );
 }
@@ -170,8 +186,17 @@ export function Expert({ session }: { session: string }) {
   const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
   const { message, send } = useAction(session, refresh);
 
+  const [typed, setTyped] = useState("");
+  const [short, setShort] = useState("");
+  const count = parseKey(typed).length;
+
   function publish(event: FormEvent<HTMLFormElement>) {
     const value = fields(event);
+    if (count !== QUESTIONS) {
+      setShort(`${count} answers typed; ${QUESTIONS} are needed.`);
+      return;
+    }
+    setShort("");
     send("/exam/keys", { answers: parseKey(value("answers")), reason: value("reason") }, "Key accepted. Scoring has started.");
   }
 
@@ -184,12 +209,16 @@ export function Expert({ session }: { session: string }) {
       <form className="form" onSubmit={publish}>
         <label>
           {QUESTIONS} answers
-          <textarea name="answers" rows={6} required />
-          <small>In question order, separated by spaces. A or AC for accepted options, X for a dropped question.</small>
+          <textarea name="answers" rows={6} required value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <small>
+            In question order, separated by spaces. A or AC for accepted options, X for a dropped question.{" "}
+            <strong>{count} of {QUESTIONS} typed.</strong>
+          </small>
         </label>
         <label>Reason<input name="reason" minLength={3} maxLength={300} required /></label>
         <button type="submit">Publish key and score</button>
       </form>
+      <Problem text={short} />
       <Status text={message} />
     </>
   );
@@ -204,9 +233,13 @@ export function Scanning({ session }: { session: string }) {
   const [open, setOpen] = useState<{ barcode: string; answers: string | null } | null>(null);
   const [typed, setTyped] = useState({ barcode: "", answers: "" });
 
+  const sheetBox = useRef<HTMLDivElement>(null);
+
   function show(barcode: string, answers: string | null) {
     setOpen({ barcode, answers });
     setTyped({ barcode, answers: answers ?? "" });
+    // The sheet is lower on the page than the button that opens it.
+    setTimeout(() => sheetBox.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 50);
   }
 
   function review(event: FormEvent<HTMLFormElement>) {
@@ -238,7 +271,9 @@ export function Scanning({ session }: { session: string }) {
         <label>Barcode<input name="barcode" required /></label>
         <button type="submit" className="secondary">View sheet</button>
       </form>
-      {open && <SheetImage session={session} barcode={open.barcode} readAs={open.answers} />}
+      <div ref={sheetBox}>
+        {open && <SheetImage session={session} barcode={open.barcode} readAs={open.answers} />}
+      </div>
       <h2>Record a review</h2>
       <form className="form" onSubmit={review}>
         <label>Barcode<input value={typed.barcode} onChange={(e) => setTyped({ ...typed, barcode: e.target.value })} required /></label>
@@ -308,7 +343,7 @@ export function Department({ session }: { session: string }) {
           <h2>{data.department}: selection list, revision {data.revision}</h2>
           <p className="muted">{data.reason}</p>
           <Table
-            head={["Rank", "Application number", "Post", "Normalised marks"]}
+            head={["Rank", "Applicant ID", "Post", "Normalised marks"]}
             rows={data.selected.map((s) => [s.rank, s.applicant_id, title(s.post), s.normalised])}
           />
         </>

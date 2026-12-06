@@ -13,7 +13,7 @@ export const roles: Role[] = [
     tasks: ["See posts and descriptions", "Apply with three district preferences", "Pay the ₹500 fee", "Claim a fee waiver",
       "Download the admit card", "File answer key objections", "View the result and why marks changed"] },
   { id: "controller", name: "Exam controller", summary: "Centres, seat allocation and publication.",
-    links: { "Run seat allocation": "/allocation", "Release admit cards": "/allocation", "Schedule result publication": "/staff" },
+    links: { "Manage centres and seats": "/allocation", "Run seat allocation": "/allocation", "Cancel a centre": "/allocation", "Release admit cards": "/allocation", "Schedule result publication": "/staff" },
     tasks: ["Manage centres and seats", "Run seat allocation", "Cancel a centre", "Release admit cards",
       "Schedule result publication"] },
   { id: "finance", name: "Finance", summary: "Fees, refunds and payment mismatches.",
