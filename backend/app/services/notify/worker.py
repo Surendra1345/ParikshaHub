@@ -20,6 +20,7 @@ from app.services.notify.delivery import (
 )
 from app.services.notify.pace import RedisPace
 from app.services.notify.vendor import HttpVendor
+from app.services.notify.whatsapp import TwilioWhatsApp
 from app.shared.broker import NOTIFY_ALERTS, NOTIFY_CARDS, NOTIFY_INTAKE, NOTIFY_RESULTS
 from app.shared.clock import SharedClock
 from app.shared.consumer import consume
@@ -38,6 +39,16 @@ async def main() -> None:
     clock = SharedClock(redis)
     pace = RedisPace(redis, {"sms": settings.sms_per_second, "whatsapp": settings.whatsapp_per_second})
     vendor = HttpVendor(settings.vendor_url)
+    if settings.twilio_account_sid and settings.whatsapp_real_numbers:
+        vendor = TwilioWhatsApp(
+            vendor,
+            redis,
+            settings.twilio_account_sid,
+            settings.twilio_auth_token,
+            settings.twilio_whatsapp_from,
+            settings.whatsapp_real_numbers,
+        )
+        log.info("real WhatsApp is on for %d listed number(s)", len(vendor.numbers))
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     async with connection:
         await consume(await connection.channel(), NOTIFY_INTAKE, sessions, record_contact, prefetch=50)

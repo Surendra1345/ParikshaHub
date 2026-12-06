@@ -9,3 +9,8 @@ class NotifySettings(ServiceSettings, MailSettings):
     sms_per_second: int = 95
     whatsapp_per_second: int = 0
     alert_email: str = "scanning@parikshahub.test"
+    # Real WhatsApp through Twilio, only for the numbers listed. Empty means the simulator for everyone.
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_whatsapp_from: str = "whatsapp:+14155238886"  # Twilio's shared sandbox number
+    whatsapp_real_numbers: str = ""
