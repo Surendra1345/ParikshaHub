@@ -2,6 +2,16 @@
 
 A platform that takes a government recruitment exam from application to final selection: fees, seat allocation, admit cards, answer sheet scanning, scoring, objections, results and notifications.
 
+## What makes this build different
+
+- **Failures are shown, not claimed.** Workers can be killed mid-run and the events are retried with nothing lost or duplicated (scenarios 4, 11 and 16 are runnable).
+- **Measured load numbers** are in `docs/operations.md`, including where the target is missed.
+- **Exam-day edge cases** (damaged, missing, corrupt and withdrawn sheets; doubtful answers reviewed by scanning staff) are listed with what is and is not covered in `docs/solution.md`.
+- **The subject expert can never see a candidate sheet**, enforced and tested (403).
+- **Scoring in quarter-marks**, normalised across shifts, with merit tie-breaks and revisions published at a release time.
+- **Admit-card QR checks without exposing personal data.**
+- **Real SMTP mail and Twilio WhatsApp** are supported alongside the local Mailpit mailbox.
+
 ## Documents
 
 | Document | Content |
@@ -53,7 +63,8 @@ A platform that takes a government recruitment exam from application to final se
 | Sheets accepted only for paid candidates; absent, lost or unreadable sheets can be left out | Done; attendance records not built |
 | Scenario 3 (a centre cancels): seats and cards of everyone else kept | Done: automated test and scenario runner |
 | Server settings: refuses published secrets, fault switches off | Done |
-| Live URL and video | Not available yet |
+| Live URL | Not provided: the organisers said a live deployment is not required. Run it locally with the steps below |
+| Video | Linked in the submission form |
 
 ## Project structure
 
@@ -202,7 +213,7 @@ parikshahub/
 
 Python, FastAPI, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, RabbitMQ, SeaweedFS (S3-compatible), Docker Compose and GitHub Actions. The frontend uses React, Vite and TypeScript, served by nginx.
 
-**Departure from the brief:** the brief lists Node.js, Express, TypeScript, and Prisma or Drizzle. This backend uses Python instead. A question about this has been sent to the organisers.
+**Departure from the brief:** the brief lists Node.js, Express, TypeScript, and Prisma or Drizzle. This backend uses Python instead. The choice is explained in `docs/solution.md`.
 
 ## Messaging
 
