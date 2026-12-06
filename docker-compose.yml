@@ -1,0 +1,531 @@
+# Local demo defaults only. Override them in .env; never use them on a public server.
+name: parikshahub
+
+x-service: &service
+  image: parikshahub-app
+  build:
+    context: .
+    dockerfile: docker/backend.Dockerfile
+    target: runtime
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+
+services:
+  postgres:
+    # The startup script is built in, so no host file sharing is needed.
+    build: ./docker/postgres
+    image: parikshahub-postgres
+    # Large queries need more shared memory than Docker's 64 MB default.
+    shm_size: 256mb
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_admin_only}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-local_service_only}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP only: during first-time setup the server listens on a socket alone.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 40
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-parikshahub}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local_broker_only}
+    ports: ["127.0.0.1:15672:15672"]
+    volumes: ["rabbitmq-data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  storage:
+    # S3-compatible store. Not published to the host: access control is added with the first upload feature.
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-s3", "-dir=/data", "-ip=storage", "-ip.bind=0.0.0.0"]
+    volumes: ["storage-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 5s
+      retries: 30
+
+  migrate:
+    # Runs once on each start, before any service, then exits.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    command: ["python", "migrate.py"]
+    environment:
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-local_service_only}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  gateway:
+    <<: *service
+    command: ["uvicorn", "app.services.gateway.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    ports: ["127.0.0.1:8080:3000"]
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+      # Staff sign in as <role>@STAFF_DOMAIN. There is no staff sign-up.
+      STAFF_DOMAIN: ${STAFF_DOMAIN:-parikshahub.test}
+      PASSWORD_CONTROLLER: ${PASSWORD_CONTROLLER:-local_controller}
+      PASSWORD_FINANCE: ${PASSWORD_FINANCE:-local_finance}
+      PASSWORD_SCANNING: ${PASSWORD_SCANNING:-local_scanning}
+      PASSWORD_EXPERT: ${PASSWORD_EXPERT:-local_expert}
+      PASSWORD_DEPARTMENT: ${PASSWORD_DEPARTMENT:-local_department}
+      # Test controls: the shared clock and fault switches under /test. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      REDIS_URL: redis://redis:6379/0
+
+  registration:
+    <<: *service
+    command: ["uvicorn", "app.services.registration.main:app", "--host", "0.0.0.0", "--port", "3000",
+      "--workers", "${REGISTRATION_PROCESSES:-2}"]
+    environment:
+      DB_POOL_SIZE: "6"
+      DB_MAX_OVERFLOW: "0"
+      # The test mail server below, unless .env names a real one.
+      SMTP_HOST: ${SMTP_HOST:-mail}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-ParikshaHub <no-reply@parikshahub.test>}
+      DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+      CANDIDATE_KEY_SECRET: ${CANDIDATE_KEY_SECRET:-local_candidate_only}
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mail: { condition: service_started }
+
+  allocation:
+    <<: *service
+    command: ["uvicorn", "app.services.allocation.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  exam:
+    <<: *service
+    command: ["uvicorn", "app.services.exam.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      STORAGE_URL: http://storage:8333
+      REDIS_URL: redis://redis:6379/0
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  results:
+    <<: *service
+    # Several processes, each with a fixed pool: lookups queue for a connection instead of opening more.
+    command: ["uvicorn", "app.services.results.main:app", "--host", "0.0.0.0", "--port", "3000",
+      "--workers", "${RESULTS_PROCESSES:-3}", "--no-access-log"]
+    environment:
+      DB_POOL_SIZE: "8"
+      DB_MAX_OVERFLOW: "0"
+      DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  notify:
+    <<: *service
+    command: ["uvicorn", "app.services.notify.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      SESSION_SECRET: ${SESSION_SECRET:-local_session_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  allocation-worker:
+    # Takes in paid candidates and runs allocations. Scale with --scale allocation-worker=2.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  admit-card-worker:
+    # Generates admit cards in batches. Scale with --scale admit-card-worker=4.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.card_worker"]
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      # Lets the scenario runner kill a worker. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
+  admit-card-urgent-worker:
+    # Makes reissued cards from the urgent queue only, so they never wait behind a bulk run.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.allocation.card_worker", "urgent"]
+    deploy:
+      replicas: 1
+    environment:
+      DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_URL: http://storage:8333
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:5173}
+      # Lets the scenario runner kill a worker. Set to false on a public server.
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
+  ingest-worker:
+    # Reads uploaded answer sheets. Scale with --scale ingest-worker=4.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.exam.ingest_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STORAGE_URL: http://storage:8333
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
+  scoring-worker:
+    # Scores sheets and builds merit lists. Scale with --scale scoring-worker=4.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.exam.scoring_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      STORAGE_URL: http://storage:8333
+      REDIS_URL: redis://redis:6379/0
+      FAULTS_ENABLED: ${FAULTS_ENABLED:-true}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  results-worker:
+    # Stores prepared results and announces them at release time.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.results.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      DEPARTMENT_URL: http://departments:3000
+      DEPARTMENT_SECRET: ${DEPARTMENT_SECRET:-local_department_signing_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  notify-worker:
+    # Sends notices and follows receipts.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.notify.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      VENDOR_URL: http://messaging:3000
+      SMS_PER_SECOND: ${SMS_PER_SECOND:-95}
+      WHATSAPP_PER_SECOND: ${WHATSAPP_PER_SECOND:-0}
+      # Real WhatsApp through Twilio, only for the listed numbers. All empty means the simulator.
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}
+      WHATSAPP_REAL_NUMBERS: ${WHATSAPP_REAL_NUMBERS:-}
+      # Who is mailed when something needs a person, such as an unreadable sheet.
+      ALERT_EMAIL: ${ALERT_EMAIL:-scanning@parikshahub.test}
+      SMTP_HOST: ${SMTP_HOST:-mail}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-ParikshaHub <no-reply@parikshahub.test>}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mail: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+
+  mail:
+    # Test mail server: accepts every message and shows it at http://127.0.0.1:8025. Nothing leaves this computer.
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports: ["127.0.0.1:8025:8025"]
+
+  messaging:
+    # Fake SMS and WhatsApp vendors. Not published to the host.
+    <<: *service
+    command: ["uvicorn", "--factory", "app.simulators.messaging.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  departments:
+    # Simulator of the recruiting departments' servers. Not published to the host.
+    <<: *service
+    command: ["uvicorn", "--factory", "app.simulators.department.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      DEPARTMENT_SECRET: ${DEPARTMENT_SECRET:-local_department_signing_only}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  demo-data:
+    # Fills an empty platform with made-up data, then idles. See backend/app/tools/seed.py.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.tools.seed"]
+    environment:
+      DEMO_DATA: ${DEMO_DATA:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password-1}
+      GATEWAY_URL: http://gateway:3000
+      MAIL_API_URL: http://mail:8025
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/demo-data-ready"]
+      interval: 3s
+      retries: 120
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      payment-gateway: { condition: service_healthy }
+      payment-worker: { condition: service_started }
+      allocation-worker: { condition: service_started }
+      admit-card-worker: { condition: service_started }
+      admit-card-urgent-worker: { condition: service_started }
+      mail: { condition: service_started }
+
+  payment-worker:
+    # Reconciles open payments and sends refunds. Scale with --scale payment-worker=2.
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.registration.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://registration_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/registration_db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      REDIS_URL: redis://redis:6379/0
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  payment-gateway:
+    # Simulator. Not published to the host.
+    <<: *service
+    command: ["uvicorn", "--factory", "app.simulators.payment_gateway.main:app", "--host", "0.0.0.0", "--port", "3000"]
+    environment:
+      PAYMENT_GATEWAY_SECRET: ${PAYMENT_GATEWAY_SECRET:-local_gateway_only}
+      CALLBACK_URL: http://gateway:3000/registration/payments/callback
+      CHECKOUT_PAGE: "true"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/ready', timeout=3)"]
+      interval: 5s
+      retries: 20
+
+  scenario:
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.scenario"]
+    environment:
+      GATEWAY_URL: http://gateway:3000
+      PAYMENT_GATEWAY_URL: http://payment-gateway:3000
+      REDIS_URL: redis://redis:6379/0
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      ALLOCATION_DATABASE_URL: postgresql+psycopg://allocation_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/allocation_db
+      CARD_SECRET: ${CARD_SECRET:-local_card_only}
+      STORAGE_URL: http://storage:8333
+      EXAM_DATABASE_URL: postgresql+psycopg://exam_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/exam_db
+      MESSAGING_URL: http://messaging:3000
+      MAIL_API_URL: http://mail:8025
+      DEPARTMENT_URL: http://departments:3000
+      ALERT_EMAIL: ${ALERT_EMAIL:-scanning@parikshahub.test}
+      RESULTS_DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+      NOTIFY_DATABASE_URL: postgresql+psycopg://notify_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/notify_db
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      payment-gateway: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      allocation-worker: { condition: service_started }
+      admit-card-worker: { condition: service_started }
+      admit-card-urgent-worker: { condition: service_started }
+      exam: { condition: service_healthy }
+      ingest-worker: { condition: service_started }
+      scoring-worker: { condition: service_started }
+      results-worker: { condition: service_started }
+      notify-worker: { condition: service_started }
+      messaging: { condition: service_healthy }
+      departments: { condition: service_healthy }
+      mail: { condition: service_started }
+
+  exam-day:
+    # Candidates sit the examination and the scanning hub uploads their sheets.
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.exam_day"]
+    environment:
+      GATEWAY_URL: http://gateway:3000
+      STAFF_TOKEN: ${STAFF_TOKEN:-local_staff_only}
+    depends_on:
+      gateway: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      exam: { condition: service_healthy }
+      ingest-worker: { condition: service_started }
+
+  loadtest:
+    profiles: ["test"]
+    image: parikshahub-app
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: runtime
+    entrypoint: ["python", "-m", "app.tools.load"]
+    environment:
+      TARGET_URL: http://web:80
+      RESULTS_DATABASE_URL: postgresql+psycopg://results_user:${SERVICE_DB_PASSWORD:-local_service_only}@postgres:5432/results_db
+    depends_on:
+      web: { condition: service_healthy }
+      results: { condition: service_healthy }
+
+  web:
+    image: parikshahub-web
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    restart: unless-stopped
+    ports: ["127.0.0.1:5173:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      retries: 20
+
+  tests:
+    profiles: ["test"]
+    image: parikshahub-tests
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      target: test
+    environment:
+      TEST_ADMIN_DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-local_admin_only}@postgres:5432/postgres
+      TEST_RABBITMQ_URL: amqp://${RABBITMQ_USER:-parikshahub}:${RABBITMQ_PASSWORD:-local_broker_only}@rabbitmq:5672/
+      TEST_REDIS_URL: redis://redis:6379/15
+      # Fail instead of skipping if the services are missing.
+      REQUIRE_INTEGRATION: "1"
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  storage-data:

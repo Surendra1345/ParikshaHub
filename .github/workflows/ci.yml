@@ -1,0 +1,62 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait --wait-timeout 400
+      - run: ./docker/check-isolation.sh
+      - run: curl --fail --silent http://127.0.0.1:8080/status
+      - run: curl --fail --silent http://127.0.0.1:5173/api/status
+      - run: docker compose run --rm --build tests
+      - run: docker compose run --rm scenario 1 --seed 42
+      - run: docker compose run --rm scenario 2 --seed 42
+      - run: docker compose run --rm scenario 3 --seed 42
+      - run: docker compose run --rm scenario 4 --seed 42
+      - run: docker compose run --rm scenario 5 --seed 42
+      - run: docker compose run --rm scenario 7 --seed 42
+      - run: docker compose run --rm scenario 10 --seed 42
+      - run: docker compose run --rm scenario 12 --seed 42
+      - run: docker compose run --rm scenario 13 --seed 42
+      - run: docker compose run --rm scenario 16 --seed 42
+      # Last: it leaves many sheets behind.
+      - run: docker compose run --rm scenario 11 --seed 42
+      - if: failure()
+        run: docker compose logs --tail 100
