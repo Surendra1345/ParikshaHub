@@ -21,6 +21,17 @@ class Review(BaseModel):
 class NewKey(BaseModel):
     answers: list[str]
     reason: str = Field(min_length=3, max_length=300)
+    by_shift: dict[int, list[str]] | None = None  # a key for a shift that sat a different paper
+
+    @field_validator("by_shift")
+    @classmethod
+    def shift_keys(cls, value: dict[int, list[str]] | None) -> dict[int, list[str]] | None:
+        for shift, key in (value or {}).items():
+            if shift not in (1, 2, 3):
+                raise ValueError("shifts are 1, 2 and 3")
+            if not valid_key(key):
+                raise ValueError(f"shift {shift}: give {QUESTIONS} entries")
+        return value
 
     @field_validator("answers")
     @classmethod
@@ -156,7 +167,7 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
     @router.post("/keys", status_code=202, dependencies=only("expert"))
     async def key(body: NewKey):
         try:
-            return {"version": await scoring.publish_key(sessions, body.answers, body.reason)}
+            return {"version": await scoring.publish_key(sessions, body.answers, body.reason, body.by_shift)}
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
 

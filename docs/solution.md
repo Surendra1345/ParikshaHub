@@ -39,7 +39,7 @@ A recruitment examination platform for a fictional state board: application, fee
 | Normalisation detail | Population standard deviation, present candidates only, shift with no spread gets the overall mean, 2 places half up | Assumptions; the board would have to confirm |
 | Candidate marks two options | Wrong (−0.25), unless the question is dropped | Assumption |
 | Departments want changes "at once, even if our server was down" | Signed webhook of the whole list, retried without limit, in revision order | A department long down gets every missed revision, not only the last |
-| "150 questions per shift, with a different paper for each shift" | Scaled down to 75 questions and one key for all shifts | Shifts are still normalised, but a paper per shift is not modelled |
+| "150 questions per shift, with a different paper for each shift" | Scaled down to 75 questions; a key can carry its own answers for each shift | Shifts are normalised, and each shift is marked against its own key when one is given |
 | Ties | Fewer wrong, then earlier date of birth, then ID | The last rule only makes the order deterministic |
 | How an applicant proves who they are | An account by email address, proved by a mailed code; the mobile number is secondary. Locally the mail goes to a test server | The mobile number is not verified |
 | Mail has no delivery receipt | A notice is mailed once and never retried; the phone channels carry the delivery guarantee | A lost mail is not noticed |
@@ -167,7 +167,7 @@ Covered by tests or by a scenario run (see section 6 for each scenario's state):
 Not covered, or covered only in part:
 
 - Scenarios 5 and 9 (a photo change, 12,000 paid objections), fee waivers and expiry of abandoned payments are not built.
-- One answer key is applied to all sheets, although each shift has its own paper in the brief. A key per shift is the next step.
+- A key may carry its own answers per shift; shifts without one use the shared answers. The demo data and scenario runners publish one shared key.
 - A scanning hub signs in with the shared scanning role. There is no separate login or key per hub, and uploads are not tied to the hub named in the list.
 - The size targets for 9 lakh notices and 9 lakh admit cards are not shown at full size (see [operations.md](operations.md)).
 - The department list shows applicant IDs, not registration numbers, because the results service does not hold them.

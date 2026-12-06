@@ -38,6 +38,7 @@ A platform that takes a government recruitment exam from application to final se
 | Department simulator; signed selection notices, sent until accepted | Done |
 | Scenarios 11 (scoring crash), 12 (result day), 13 (SMS limit and loss), 16 (corrupt sheet) | Done: scenario runner |
 | Admit card prints the registration number (the application ID only for cards made before this change) | Done |
+| Answer key per shift (optional; the shared key covers any shift without one) | Done |
 | Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |
 | Applications and fee payment (with reconciliation and automatic refund of a second capture) | Done; no waivers yet |
@@ -480,7 +481,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 - The ingest worker reads each sheet once. Faint marks go to a person.
 - The sheet is a simplified image with one fixed cell for each of 75 questions and 4 options. Real scanning is out of scope.
 - On the scanning screen the operator opens a doubtful sheet (or any sheet by barcode), sees its bubbles beside what was read, and corrects the answers.
-- The paper is scaled down: the brief has 150 questions and a different paper for each shift; this build has 75 and one key for all shifts. A database that already holds 100-question sheets or keys cannot be scored with this version: start from empty volumes (`docker compose down -v` deletes all local data).
+- The paper is scaled down: the brief has 150 questions and a different paper for each shift; this build has 75, and a key can carry its own answers for each shift (shifts without one use the shared answers). A database that already holds 100-question sheets or keys cannot be scored with this version: start from empty volumes (`docker compose down -v` deletes all local data).
 
 ### Exam day
 

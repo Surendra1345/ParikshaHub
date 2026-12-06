@@ -3391,6 +3391,23 @@
             "maxLength": 300,
             "minLength": 3,
             "title": "Reason"
+          },
+          "by_shift": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Shift"
           }
         },
         "type": "object",

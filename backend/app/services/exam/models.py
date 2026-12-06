@@ -83,9 +83,13 @@ class AnswerKey(ExamBase):
     __tablename__ = "answer_key"
 
     version: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
-    answers: Mapped[list[str]] = mapped_column(ARRAY(String))
+    answers: Mapped[list[str]] = mapped_column(ARRAY(String))  # used by every shift without its own key
     reason: Mapped[str]
     published_at: Mapped[datetime]
+    shift_answers: Mapped[dict | None] = mapped_column(JSONB)  # {"1": [...], "2": [...]}: a paper per shift
+
+    def for_shift(self, shift: int) -> list[str]:
+        return (self.shift_answers or {}).get(str(shift), self.answers)
 
 
 class ScoringBatch(ExamBase):
