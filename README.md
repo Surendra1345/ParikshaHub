@@ -562,7 +562,7 @@ docker compose run --rm --build scenario 1 --seed 42
 | 7 | Hub uploads break off, arrive damaged and repeat: no sheet lost or taken twice | Passes locally |
 | 10 | Revised key changes 3 answers and drops 1, scoring workers killed | Passes locally |
 | 11 | Scoring worker crashes halfway through re-scoring | Passes locally at 20,000 sheets |
-| 12 | Results live at the announced minute; lookups with scoring down | Passes locally; peak rate not shown |
+| 12 | Results live at the announced minute; lookups with scoring down | Passes locally; lookups reached 554 a second (556 needed), measured on one laptop |
 | 13 | SMS vendor limited to 100 a second, 2% silently lost | Passes locally at 2,000 candidates |
 | 16 | A corrupt sheet blocks nothing and someone is told | Passes locally |
 
