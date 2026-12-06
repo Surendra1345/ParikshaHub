@@ -216,3 +216,92 @@ async def test_each_shift_is_marked_with_its_own_key_when_it_has_one(sessions):
     for barcode, score in scores.items():
         expected = mark(answers[barcode], key_of("B") if shifts[barcode] == 2 else key_of("A"))
         assert score.quarters == expected.quarters
+
+
+async def _merit_rows(session):
+    rows = (await session.scalars(select(Merit))).all()
+    return [(m.applicant_id, m.normalised, m.rank, m.post) for m in rows]
+
+
+async def _published_revision(sessions, key=None):
+    await read_sheets(sessions)
+    await scoring.publish_key(sessions, key or key_of("A"), "first key")
+    await pump(sessions, handlers())
+    return 1
+
+
+@pytest.mark.integration
+async def test_scenario_18_a_deleted_merit_list_is_rebuilt_exactly_from_history(sessions):
+    from app.services.exam import rebuild
+
+    number = await _published_revision(sessions)
+    async with sessions() as session:
+        report = await rebuild.verify(session, number)
+        original = await _merit_rows(session)
+    assert report["matches"] and report["candidates"] == 30
+    async with sessions.begin() as session:
+        report = await rebuild.wipe_and_rebuild(session, number)
+    assert report["matches"] and report["candidates"] == 30
+    async with sessions() as session:
+        again = await _merit_rows(session)
+    assert sorted(original) == sorted(again)
+
+
+@pytest.mark.integration
+async def test_a_revised_key_revision_also_rebuilds_exactly(sessions):
+    from app.services.exam import rebuild
+
+    await _published_revision(sessions)
+    revised = key_of("A")
+    revised[0], revised[1] = "B", DROPPED
+    await scoring.publish_key(sessions, revised, "corrected", by_shift={2: key_of("C")})
+    await pump(sessions, handlers())
+    async with sessions.begin() as session:
+        assert (await rebuild.wipe_and_rebuild(session, 2))["matches"]
+
+
+@pytest.mark.integration
+async def test_the_rebuild_notices_a_tampered_merit_list(sessions):
+    from app.services.exam import rebuild
+
+    number = await _published_revision(sessions)
+    async with sessions.begin() as session:
+        first = (await session.scalars(select(Merit).where(Merit.rank == 1))).one()
+        first.normalised = first.normalised + Decimal("0.01")
+    async with sessions() as session:
+        report = await rebuild.verify(session, number)
+    assert not report["matches"] and "rank 1" in report["first_difference"]
+
+
+def test_the_fingerprint_changes_when_anything_it_covers_changes():
+    from app.services.exam.rebuild import fingerprint
+
+    base = fingerprint("abc", 1, 40, Decimal("12.5"), 3)
+    assert base == fingerprint("abc", 1, 40, Decimal("12.50"), 3)
+    changes = [
+        ("abd", 1, 40, Decimal("12.5"), 3),
+        ("abc", 2, 40, Decimal("12.5"), 3),
+        ("abc", 1, 41, Decimal("12.5"), 3),
+        ("abc", 1, 40, Decimal("12.6"), 3),
+        ("abc", 1, 40, Decimal("12.5"), 4),
+    ]
+    for changed in changes:
+        assert fingerprint(*changed) != base
+
+
+@pytest.mark.integration
+async def test_a_merit_list_that_is_really_gone_is_restored_from_history(sessions):
+    from sqlalchemy import delete
+
+    from app.services.exam import rebuild
+
+    number = await _published_revision(sessions)
+    async with sessions() as session:
+        original = await _merit_rows(session)
+    async with sessions.begin() as session:
+        await session.execute(delete(Merit))
+    async with sessions.begin() as session:
+        report = await rebuild.wipe_and_rebuild(session, number)
+    assert report["matches"] and report["candidates"] == 30
+    async with sessions() as session:
+        assert sorted(await _merit_rows(session)) == sorted(original)

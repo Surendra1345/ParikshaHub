@@ -38,6 +38,7 @@ A platform that takes a government recruitment exam from application to final se
 | Department simulator; signed selection notices, sent until accepted | Done |
 | Scenarios 11 (scoring crash), 12 (result day), 13 (SMS limit and loss), 16 (corrupt sheet) | Done: scenario runner |
 | Admit card prints the registration number (the application ID only for cards made before this change) | Done |
+| Scenario 18: merit list checked against history, or deleted and rebuilt from it; each result carries a fingerprint (controller screen, `GET /exam/revisions/{n}/verify`, `POST /exam/revisions/{n}/rebuild`) | Done |
 | Answer key per shift (optional; the shared key covers any shift without one) | Done |
 | Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |

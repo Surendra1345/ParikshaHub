@@ -8,7 +8,7 @@ export interface Result {
   reason: string;
   result: {
     normalised: string; rank: number; raw: string | number; correct: number; wrong: number; blank: number;
-    dropped: number; shift: number; post: string | null; key_version: number; answers?: string; accepted?: string; changes: { question: number; your_answer: string; old_key: string; new_key: string; change: number }[];
+    dropped: number; shift: number; post: string | null; key_version: number; fingerprint?: string; answers?: string; accepted?: string; changes: { question: number; your_answer: string; old_key: string; new_key: string; change: number }[];
   };
   earlier_revisions: { revision: number; normalised: string; rank: number }[];
 }
@@ -44,6 +44,9 @@ export function ResultView({ data, nameOfPost }: { data: Result | null; nameOfPo
             Revision {data.revision}: {data.reason}. Shift {data.result.shift}: {data.result.correct} correct,{" "}
             {data.result.wrong} wrong, {data.result.blank} blank, answer key {data.result.key_version}.
           </p>
+          {data.result.fingerprint && (
+            <p><small>Result fingerprint: <code>{data.result.fingerprint}</code> (it changes if the sheet, key, marks or rank change)</small></p>
+          )}
           {data.result.changes.map((c) => (
             <p key={c.question}>
               Question {c.question}: you marked {c.your_answer}; accepted answer changed from {c.old_key} to {c.new_key}

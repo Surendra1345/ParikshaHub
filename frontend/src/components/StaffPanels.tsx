@@ -122,6 +122,44 @@ function HeldSheets({ session }: { session: string }) {
   );
 }
 
+interface Proof { revision: number; candidates: number; matches: boolean; first_difference: string | null }
+
+/** Scenario 18: work the merit list out again from the sheets and the key, and compare. */
+function MeritCheck({ session, revisions }: { session: string; revisions: number[] }) {
+  const [number, setNumber] = useState("");
+  const [text, setText] = useState("");
+  const chosen = number || String(revisions.at(-1) ?? "");
+
+  function run(path: "verify" | "rebuild") {
+    setText("Working...");
+    const request = path === "verify"
+      ? staffRequest<Proof>(session, `/exam/revisions/${chosen}/verify`)
+      : staffRequest<Proof>(session, `/exam/revisions/${chosen}/rebuild`, {});
+    request
+      .then((r) => setText(r.matches
+        ? `Revision ${r.revision}: ${path === "verify" ? "recomputed" : "deleted and rebuilt"} from history and it matches the published list exactly (${r.candidates} candidates).`
+        : `Revision ${r.revision} does not match: ${r.first_difference}.`))
+      .catch((e: Error) => setText(e.message));
+  }
+
+  return (
+    <>
+      <h3>Check a merit list against history</h3>
+      <div className="form">
+        <label>
+          Revision
+          <select value={chosen} onChange={(e) => setNumber(e.target.value)}>
+            {revisions.map((r) => <option key={r} value={r}>Revision {r}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={!chosen} onClick={() => run("verify")}>Check against history</button>
+        <button type="button" disabled={!chosen} onClick={() => run("rebuild")}>Delete and rebuild</button>
+      </div>
+      <Status text={text} />
+    </>
+  );
+}
+
 export function Controller({ session }: { session: string }) {
   const { data, error, refresh } = useStaffData<Overview>(session, "/exam/overview");
   const notices = useStaffData<Record<string, number>>(session, "/notify/counts");
@@ -166,6 +204,7 @@ export function Controller({ session }: { session: string }) {
         <button type="submit">Publish</button>
       </form>
       <Status text={message} />
+      <MeritCheck session={session} revisions={data?.revisions.map((r) => r.number) ?? []} />
       <HeldSheets session={session} />
       <h2>Notifications</h2>
       <Problem text={notices.error} />
