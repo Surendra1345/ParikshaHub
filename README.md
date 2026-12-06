@@ -453,6 +453,7 @@ All requests need a signed-in role (`x-staff-token`) or the machine token.
 | `POST /exam/batches` | The hub declares its sheets with a SHA-256 for each file |
 | `POST /exam/sheets/{barcode}/image` | Send one file (`x-sha256`) |
 | `GET /exam/sheets/{barcode}/image` | Scanning or controller: the stored file, if it is unaltered |
+| `GET /exam/sheets/{barcode}` | Scanning or controller: the status and the answers read from one sheet (the expert cannot ask) |
 | `GET /exam/batches/{id}` | What is missing, needs a new scan, or waits for review |
 | `POST /exam/sheets/{barcode}/review` | A person enters the answers of a doubtful sheet |
 | `GET /exam/outstanding` | Sheets holding up scoring, and those left out |

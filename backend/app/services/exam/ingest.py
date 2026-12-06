@@ -284,6 +284,21 @@ async def outstanding(sessions: Sessions, limit: int = 100) -> dict:
         }
 
 
+async def sheet_state(sessions: Sessions, barcode: str) -> dict:
+    """What was read from one sheet, so a person looking at its picture can compare."""
+    async with sessions() as session:
+        sheet = await session.get(Sheet, barcode)
+        if sheet is None:
+            raise NotFound
+        return {
+            "barcode": sheet.barcode,
+            "batch_id": sheet.batch_id,
+            "status": sheet.status,
+            "answers": sheet.answers,
+            "note": sheet.note,
+        }
+
+
 async def attention(sessions: Sessions, limit: int = 50) -> dict:
     """The sheets a person has to act on, across all batches."""
     async with sessions() as session:

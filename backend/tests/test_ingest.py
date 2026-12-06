@@ -236,6 +236,30 @@ async def test_a_stored_sheet_can_be_viewed_by_scanning_staff_and_only_while_una
         assert (await view("S-0")).status_code == 503
 
 
+@pytest.mark.integration
+async def test_what_was_read_from_one_sheet_can_be_asked_for_by_scanning_staff_only(sessions, monkeypatch):
+    monkeypatch.setenv("SESSION_SECRET", "s")
+    hub, storage = Hub(2), MemoryStorage()
+    await declare(sessions, hub.manifest())
+    content = hub.files["S-0"]
+    await ingest.receive(sessions, storage, "S-0", digest(content), content)
+    await deliver_events(sessions, storage)
+    app = FastAPI()
+    app.include_router(build_router(sessions, storage, "machine-token"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://exam") as client:
+
+        async def ask(barcode, role="scanning"):
+            return await client.get(f"/sheets/{barcode}", headers={"x-staff-token": issue_session("s", role)})
+
+        read = await ask("S-0")
+        assert read.status_code == 200
+        assert (read.json()["status"], read.json()["answers"]) == ("READ", hub.truth["S-0"])
+        waiting = (await ask("S-1")).json()  # declared, not received yet
+        assert (waiting["status"], waiting["answers"]) == ("EXPECTED", None)
+        assert (await ask("S-9")).status_code == 404
+        assert (await ask("S-0", "expert")).status_code == 403
+
+
 def test_the_exam_day_paper_is_repeatable_and_its_faint_questions_go_to_a_person():
     answers = paper("PH26-1A2B3C4D", faint=(7,))
     assert answers == paper("PH26-1A2B3C4D", faint=(7,))

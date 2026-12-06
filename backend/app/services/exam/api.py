@@ -94,6 +94,13 @@ def build_router(sessions: ingest.Sessions, storage: Storage, token: str) -> API
         except ingest.Conflict as error:
             raise HTTPException(409, str(error)) from error
 
+    @router.get("/sheets/{barcode}", dependencies=only("scanning", "controller"))
+    async def sheet(barcode: str):
+        try:
+            return await ingest.sheet_state(sessions, barcode)
+        except ingest.NotFound as error:
+            raise HTTPException(404, "sheet is not in any manifest") from error
+
     @router.get("/sheets/{barcode}/image", dependencies=only("scanning", "controller"))
     async def view_image(barcode: str):
         """The sheet as received (a grayscale PGM file), for a person to compare with what was read."""
