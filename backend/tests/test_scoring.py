@@ -195,3 +195,24 @@ def test_marks_do_not_depend_on_the_order_of_candidates():
     ]
     shuffled = rng.sample(scored, len(scored))
     assert merit(shuffled)[0] == merit(scored)[0]
+
+
+@pytest.mark.integration
+async def test_each_shift_is_marked_with_its_own_key_when_it_has_one(sessions):
+    from app.services.exam.models import Sheet
+
+    await read_sheets(sessions)
+    async with sessions.begin() as session:
+        sheets = (await session.scalars(select(Sheet).order_by(Sheet.barcode))).all()
+        for sheet in sheets[::2]:
+            sheet.shift = 2
+        shifts = {s.barcode: s.shift for s in sheets}
+        answers = {s.barcode: s.answers for s in sheets}
+    assert len(set(shifts.values())) > 1
+    await scoring.publish_key(sessions, key_of("A"), "shared paper", by_shift={2: key_of("B")})
+    await pump(sessions, handlers())
+    async with sessions() as session:
+        scores = {s.barcode: s for s in (await session.scalars(select(Score))).all()}
+    for barcode, score in scores.items():
+        expected = mark(answers[barcode], key_of("B") if shifts[barcode] == 2 else key_of("A"))
+        assert score.quarters == expected.quarters

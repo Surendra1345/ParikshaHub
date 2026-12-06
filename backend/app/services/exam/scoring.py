@@ -48,7 +48,9 @@ async def _unready(session: AsyncSession) -> int:
     return await session.scalar(select(func.count()).select_from(Sheet).where(waiting))
 
 
-async def publish_key(sessions: Sessions, answers: list[str], reason: str) -> int:
+async def publish_key(
+    sessions: Sessions, answers: list[str], reason: str, by_shift: dict[int, list[str]] | None = None
+) -> int:
     """Saves the next key version and asks for every sheet to be scored with it."""
     async with sessions.begin() as session:
         await session.execute(text("SELECT pg_advisory_xact_lock(hashtext('exam.key'))"))
@@ -61,7 +63,13 @@ async def publish_key(sessions: Sessions, answers: list[str], reason: str) -> in
             raise Conflict("there are no sheets to score")
         version = 1 + await session.scalar(select(func.coalesce(func.max(AnswerKey.version), 0)))
         session.add(
-            AnswerKey(version=version, answers=answers, reason=reason, published_at=datetime.now(UTC))
+            AnswerKey(
+                version=version,
+                answers=answers,
+                reason=reason,
+                published_at=datetime.now(UTC),
+                shift_answers={str(k): v for k, v in by_shift.items()} if by_shift else None,
+            )
         )
         await session.flush()
         for batch, start in enumerate(range(0, len(barcodes), BATCH)):
@@ -88,7 +96,7 @@ def make_batch_scorer(before_save: Callable[[int], Awaitable[None]] | None = Non
         ).all()
         rows = []
         for sheet in sheets:
-            m = mark(sheet.answers, key.answers)
+            m = mark(sheet.answers, key.for_shift(sheet.shift))
             rows.append(
                 {
                     "barcode": sheet.barcode,
@@ -230,7 +238,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
             .order_by(Revision.number.desc())
             .limit(1)
         )
-        old_key = (await session.get_one(AnswerKey, previous.key_version)).answers if previous else None
+        old_row = await session.get_one(AnswerKey, previous.key_version) if previous else None
         rows = (
             await session.execute(
                 select(Merit, Sheet, Score, ExamCandidate.token_hash, ExamCandidate.lookup_hash)
@@ -241,6 +249,7 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                 .order_by(Merit.rank)
             )
         ).all()
+        accepted = key.for_shift
         views = [
             {
                 "applicant_id": str(m.applicant_id),
@@ -260,10 +269,12 @@ async def publish_revision(sessions: Sessions, number: int, release_at: datetime
                     "image_sha256": score.image_sha256,
                     "shift_statistics": revision.statistics[str(m.shift)],
                     "overall_statistics": revision.statistics["overall"],
-                    "changes": _changes(sheet.answers, old_key, key.answers) if old_key else [],
+                    "changes": _changes(sheet.answers, old_row.for_shift(sheet.shift), accepted(sheet.shift))
+                    if old_row
+                    else [],
                     # What was read from the sheet and what was accepted, question by question.
                     "answers": sheet.answers,
-                    "accepted": " ".join(key.answers),
+                    "accepted": " ".join(accepted(sheet.shift)),
                 },
             }
             for m, sheet, score, token_hash, lookup in rows

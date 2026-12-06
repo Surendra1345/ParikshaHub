@@ -197,7 +197,16 @@ export function Expert({ session }: { session: string }) {
       return;
     }
     setShort("");
-    send("/exam/keys", { answers: parseKey(value("answers")), reason: value("reason") }, "Key accepted. Scoring has started.");
+    const by_shift: Record<number, string[]> = {};
+    for (const shift of [1, 2, 3]) {
+      const own = parseKey(value(`shift${shift}`));
+      if (own.length > 0) by_shift[shift] = own;
+    }
+    send(
+      "/exam/keys",
+      { answers: parseKey(value("answers")), reason: value("reason"), by_shift: Object.keys(by_shift).length ? by_shift : undefined },
+      "Key accepted. Scoring has started.",
+    );
   }
 
   return (
@@ -215,6 +224,16 @@ export function Expert({ session }: { session: string }) {
             <strong>{count} of {QUESTIONS} typed.</strong>
           </small>
         </label>
+        <details>
+          <summary>A different paper for a shift? Add its own key (optional)</summary>
+          {[1, 2, 3].map((shift) => (
+            <label key={shift}>
+              Shift {shift} key
+              <textarea name={`shift${shift}`} rows={3} />
+              <small>Leave empty to use the answers above for shift {shift}.</small>
+            </label>
+          ))}
+        </details>
         <label>Reason<input name="reason" minLength={3} maxLength={300} required /></label>
         <button type="submit">Publish key and score</button>
       </form>
