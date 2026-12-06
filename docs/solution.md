@@ -116,7 +116,7 @@ Each has an automated test and a seeded run against the live system.
 | 7 | Broken and repeated uploads | Passes |
 | 10 | Revised key with scoring workers killed | Passes |
 | 11 | Scoring worker crashes halfway through re-scoring | Passes at 20,000 sheets loaded without images; 3 lakh not run |
-| 12 | Results live at the announced minute, lookups with scoring down | Passes; the peak of 556 lookups a second is not shown |
+| 12 | Results live at the announced minute, lookups with scoring down | Passes; the laptop reached 554 lookups a second with no failures, just under the 556 needed |
 | 13 | SMS at 100 a second with 2% silent loss | Passes at 2,000 candidates; 9 lakh not run |
 | 16 | A corrupt sheet enters the queue | Passes |
 | 5 | Photo change regenerates one card first | Not built: no photos, no priority queue |

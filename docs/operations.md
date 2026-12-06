@@ -84,12 +84,14 @@ All on one laptop (Apple silicon, 8 GB memory, about 4 GB given to Docker) runni
 | Rescoring in scenario 10 with 2 injected worker kills (3,000 sheets) | 12.6 s to the new merit list |
 | Result lookups, 9 lakh results, 100 connections, first version | 25 a second while a department list was open; 116 after indexing it (1 process, through the gateway) |
 | Same, 3 result processes, direct from the web server, best run | 365 a second, p50 209 ms, p95 681 ms, p99 1.3 s, no failures |
-| Same, repeated while the laptop was swapping heavily | As low as 63 a second, with failures; 6 processes ran out of memory |
+| Same, 3 result processes, fresh clone of `dev` on 8 cores and 4 GB given to Docker (2026-12-06), load generator on the same laptop | 523 a second, p50 139 ms, p95 427 ms, p99 697 ms, no failures |
+| Same, with `exam` and `scoring-worker` stopped | 554 a second, p50 129 ms, p95 436 ms, p99 881 ms, no failures; the test needs 556 and so reports a failure by 2 |
+| Same as the best run above, repeated while the laptop was swapping heavily | As low as 63 a second, with failures; 6 processes ran out of memory |
 
 ### What these mean
 
 - **Admit cards are the slowest step.** At about 20 a second, 9 lakh cards take over 12 hours with two workers. They are released days ahead, but a server run needs more workers, and the speed-up has not been measured.
-- **The result lookup target (556 a second on average) has not been shown.** The best run on the laptop reached about two thirds of it while the machine was swapping. It must be measured again on the server, with the load generator on another machine.
+- **The result lookup target (556 a second on average) is almost met, not met.** The laptop reached 554 a second with no failures when the exam and scoring services were stopped, and 523 with everything running. The load generator shares the laptop, so a server with the generator elsewhere should do better; that has not been measured.
 - **9 lakh notices in 30 minutes has not been measured, and SMS alone cannot do it.** SMS is paced at 95 a second, so 9 lakh would take about 2.6 hours; the target depends on WhatsApp, whose capacity is unknown. Payment and card-release messages share the queue, and mail is sent one at a time beside it.
 - Scoring all 9 lakh sheets has not been run.
 
