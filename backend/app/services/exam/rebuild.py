@@ -56,7 +56,9 @@ async def _recomputed(session: AsyncSession, revision: Revision):
         )
         for r in rows
     ]
-    ranked, stats = await asyncio.to_thread(merit, scored)
+    left = set((revision.normalisation or {}).get("exclude_from_statistics", []))
+    left_out = frozenset(str(r.applicant_id) for r in rows if r.barcode in left)
+    ranked, stats = await asyncio.to_thread(merit, scored, left_out)
     return rows, marks, ranked, stats
 
 

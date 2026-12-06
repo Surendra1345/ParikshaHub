@@ -121,11 +121,12 @@ Each has an automated test and a seeded run against the live system.
 | 12 | Results live at the announced minute, lookups with scoring down | Passes; the laptop reached 554 lookups a second with no failures, just under the 556 needed |
 | 13 | SMS at 100 a second with 2% silent loss | Passes at 2,000 candidates; 9 lakh not run |
 | 16 | A corrupt sheet enters the queue | Passes |
+| 14 | Normalisation found wrong after publication; corrected revision; departments told, one offline a day | Passes (automated test, not in the scenario runner): the controller names sheets that should not shape one shift's statistics; a new revision is made on the same key, published like any other, and each department whose list changed gets a signed notice that replaces the earlier one. The test takes one department down for 30 hours and checks it still receives the notice. The only correction offered is leaving sheets out of a shift's statistics; other causes of a wrong normalisation are not modelled |
 | 18 | The merit list is deleted and rebuilt from history | Passes (automated tests and the controller screen; not in the scenario runner): marks are recomputed from the stored sheets and key, ranked by the same function, and compared rank by rank with the published list. History here means the stored sheets, keys and scores, not a replay of the event log |
 | 17 | One event type changes shape; old and new versions side by side | Passes (automated test, not in the scenario runner): `FeeSettled` in an older, the current and a newer version-2 shape goes through the allocation, exam and notify consumers, each takes all three, and a repeat is counted once |
 | 5 | Photo change regenerates one card first | Not built: no photos, no priority queue |
 | 9 | 12,000 paid objections | Not built |
-| 6, 8, 14, 15 | | No runner entry. Parts exist (department notices for 14; withdrawing absent sheets for 15) but are not claimed |
+| 6, 8, 15 | | No runner entry. Parts exist (department notices for 14; withdrawing absent sheets for 15) but are not claimed |
 
 ## 7. Bugs found while testing
 

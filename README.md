@@ -41,6 +41,7 @@ A platform that takes a government recruitment exam from application to final se
 | Scenario 18: merit list checked against history, or deleted and rebuilt from it; each result carries a fingerprint (controller screen, `GET /exam/revisions/{n}/verify`, `POST /exam/revisions/{n}/rebuild`) | Done |
 | Scenario 17: an event in an older, current and newer shape is read by three services (`tests/test_event_versions.py`) | Done |
 | Invariants 2 to 4 under random action sequences, checked after every step (`tests/test_random_sequences.py`, 16 seeds) | Done |
+| Scenario 14: a corrected revision after publication (same key, sheets left out of one shift's statistics), published and sent to every affected department, with one department down for a day (controller screen, `POST /exam/revisions/{n}/correct`) | Done |
 | Answer key per shift (optional; the shared key covers any shift without one) | Done |
 | Web app: home, role pages, system status, application form, fee payment, results and staff screens | Done |
 | Posts catalogue (40 departments, 3,200 vacancies) and post preferences | Done |

@@ -121,12 +121,15 @@ class Revision(ExamBase):
     __tablename__ = "result_revision"
 
     number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
-    key_version: Mapped[int] = mapped_column(ForeignKey("answer_key.version"), unique=True)
+    # One revision per key, plus corrections of its normalisation (those name the revision they correct).
+    key_version: Mapped[int] = mapped_column(ForeignKey("answer_key.version"), index=True)
     reason: Mapped[str]
     created_at: Mapped[datetime]
     statistics: Mapped[dict] = mapped_column(JSONB)
     candidates: Mapped[int]
     release_at: Mapped[datetime | None]
+    corrects: Mapped[int | None]
+    normalisation: Mapped[dict | None] = mapped_column(JSONB)  # {"exclude_from_statistics": [barcodes]}
 
 
 class Merit(ExamBase):
